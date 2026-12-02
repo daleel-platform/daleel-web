@@ -19,6 +19,8 @@ export interface MentorItem {
   updatedAt: string;
   user: MentorPublicUser;
   experiences?: MentorExperience[];
+  averageRating?: number | null;
+  reviewCount?: number;
 }
 
 export interface PaginationMeta {

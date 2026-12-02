@@ -4,8 +4,7 @@ import { Avatar } from '@/components/avatar';
 import { Badge } from '@/components/badge';
 import { Card } from '@/components/card';
 import { ROUTES } from '@/routes/paths';
-import type { MentorItem } from '../types/mentor.types';
-import { getPlaceholderRating } from '../utils/mentor-rating';
+import type { MentorItem } from '@/features/mentors/types/mentor.types';
 
 export interface MentorCardRecommendation {
   matchScore: number | null;
@@ -35,7 +34,8 @@ export function MentorCard({ mentor, recommendation }: MentorCardProps) {
       ? Math.round(recommendation.matchScore)
       : null;
 
-  const { rating, reviewCount } = getPlaceholderRating(mentor.id);
+  const rating = mentor.averageRating;
+  const reviewCount = mentor.reviewCount;
 
   return (
     <Link
@@ -57,19 +57,28 @@ export function MentorCard({ mentor, recommendation }: MentorCardProps) {
             />
 
             <div className="flex flex-col items-end gap-1.5">
-              <span
-                className="inline-flex items-center gap-1 rounded-full border border-amber-200/80 bg-amber-50 px-2.5 py-0.5 text-xs font-bold text-amber-900"
-                aria-label={`Rated ${rating} out of 5 from ${reviewCount} reviews`}
-              >
-                <Star
-                  className="h-3.5 w-3.5 fill-amber-400 text-amber-500"
-                  aria-hidden="true"
-                />
-                <span>{rating}</span>
-                <span className="font-medium text-amber-700/80">
-                  ({reviewCount})
+              {rating != null &&
+              reviewCount !== undefined &&
+              reviewCount > 0 ? (
+                <span
+                  className="inline-flex items-center gap-1 rounded-full border border-amber-200/80 bg-amber-50 px-2.5 py-0.5 text-xs font-bold text-amber-900"
+                  aria-label={`Rated ${rating.toFixed(1)} out of 5 from ${reviewCount} reviews`}
+                >
+                  <Star
+                    className="h-3.5 w-3.5 fill-amber-400 text-amber-500"
+                    aria-hidden="true"
+                  />
+                  <span>{rating.toFixed(1)}</span>
+                  <span className="font-medium text-amber-700/80">
+                    ({reviewCount})
+                  </span>
                 </span>
-              </span>
+              ) : reviewCount === 0 ? (
+                <span className="inline-flex items-center gap-1 rounded-full border border-border bg-background px-2.5 py-0.5 text-xs font-medium text-muted">
+                  <Star className="h-3.5 w-3.5" aria-hidden="true" />
+                  No reviews yet
+                </span>
+              ) : null}
 
               {matchPercentage !== null && (
                 <Badge variant="primary" size="sm">
