@@ -13,6 +13,8 @@ import { MentorsPage } from '@/pages/mentors-page';
 import { MentorDetailsPage } from '@/pages/mentor-details-page';
 import { SessionsPage } from '@/pages/sessions-page';
 import { MessagesPage } from '@/pages/messages-page';
+import { MeetingsPage } from '@/pages/meetings-page';
+import { MeetingRoomPage } from '@/pages/meeting-room-page';
 import { ProfilePage } from '@/pages/profile-page';
 import { NotFoundPage } from '@/pages/not-found-page';
 import { OnboardingPage } from '@/pages/onboarding-page';
@@ -43,8 +45,10 @@ export function AppRouter() {
           <Route path="/mentors/:id" element={<MentorDetailsPage />} />
           <Route path={ROUTES.SESSIONS} element={<SessionsPage />} />
           <Route path={ROUTES.MESSAGES} element={<MessagesPage />} />
+          <Route path={ROUTES.MEETINGS} element={<MeetingsPage />} />
           <Route path={ROUTES.PROFILE} element={<ProfilePage />} />
         </Route>
+        <Route path="/meetings/:id" element={<MeetingRoomPage />} />
         <Route path={ROUTES.ONBOARDING} element={<OnboardingPage />} />
         <Route
           path={ROUTES.MENTOR_ONBOARDING}
