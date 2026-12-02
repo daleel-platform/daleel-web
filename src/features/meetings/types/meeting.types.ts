@@ -6,6 +6,12 @@ export interface MeetingParticipant {
   avatarUrl: string | null;
 }
 
+export interface MeetingCurrentUser {
+  id: string;
+  name: string;
+  avatarUrl?: string | null;
+}
+
 export interface Meeting {
   id: string;
   roomName: string;

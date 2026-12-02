@@ -18,6 +18,7 @@ import {
   DisconnectReason,
   type MediaDeviceFailure,
   type Participant,
+  type Room,
   RoomEvent,
   Track,
 } from 'livekit-client';
@@ -27,10 +28,8 @@ import {
   Check,
   ChevronUp,
   Loader2,
-  Maximize2,
   Mic,
   MicOff,
-  Minimize2,
   Monitor,
   MonitorOff,
   PhoneOff,
@@ -50,12 +49,16 @@ import {
   CardTitle,
 } from '@/components/card';
 import { DaleelLogo } from '@/components/logo';
+import { MeetingStageShell } from '@/features/meetings/components/meeting-stage-shell';
 import type {
   Meeting,
   MeetingJoinConfig,
   MeetingParticipant,
 } from '@/features/meetings/types/meeting.types';
-import { getOtherMeetingParticipant } from '@/features/meetings/utils/meeting-helpers';
+import {
+  getMicrophoneAccessErrorMessage,
+  getOtherMeetingParticipant,
+} from '@/features/meetings/utils/meeting-helpers';
 import { useToast } from '@/hooks/use-toast';
 import { ROUTES } from '@/routes/paths';
 import { cn } from '@/utils/cn';
@@ -237,23 +240,79 @@ function WaitingParticipantCard({
   );
 }
 
+interface DisconnectState {
+  hasUnexpectedDisconnect: boolean;
+  reason: DisconnectReason | undefined;
+  connectionError: string | null;
+}
+
+function getRemoteScreenShareParticipant(room: Room): Participant | undefined {
+  for (const participant of room.remoteParticipants.values()) {
+    if (
+      participant.isScreenShareEnabled ||
+      participant.getTrackPublication(Track.Source.ScreenShare) != null
+    ) {
+      return participant;
+    }
+  }
+  return undefined;
+}
+
+interface ParticipantPairProps {
+  localParticipant: Participant;
+  remoteParticipant: Participant | undefined;
+  otherExpectedParticipant: MeetingParticipant;
+  meeting: Meeting;
+  compact?: boolean;
+}
+
+function ParticipantPair({
+  localParticipant,
+  remoteParticipant,
+  otherExpectedParticipant,
+  meeting,
+  compact = false,
+}: ParticipantPairProps) {
+  return (
+    <>
+      <ParticipantCard
+        participant={localParticipant}
+        meeting={meeting}
+        isLocal
+        compact={compact}
+      />
+      {remoteParticipant ? (
+        <ParticipantCard
+          participant={remoteParticipant}
+          meeting={meeting}
+          isLocal={false}
+          compact={compact}
+        />
+      ) : (
+        <WaitingParticipantCard
+          otherParticipant={otherExpectedParticipant}
+          compact={compact}
+        />
+      )}
+    </>
+  );
+}
+
 interface MeetingRoomStageProps {
   joinConfig: MeetingJoinConfig;
   currentUserId: string | undefined;
-  unexpectedDisconnectReason: DisconnectReason | undefined;
-  hasUnexpectedDisconnect: boolean;
-  connectionError: string | null;
+  disconnectState: DisconnectState;
   onIntentionalLeave: () => void;
+  onForceLeave: () => void;
   onReturnToLobby: () => void;
 }
 
 function MeetingRoomStage({
   joinConfig,
   currentUserId,
-  unexpectedDisconnectReason,
-  hasUnexpectedDisconnect,
-  connectionError,
+  disconnectState,
   onIntentionalLeave,
+  onForceLeave,
   onReturnToLobby,
 }: MeetingRoomStageProps) {
   const toast = useToast();
@@ -284,10 +343,12 @@ function MeetingRoomStage({
   const [isTogglingMic, setIsTogglingMic] = useState<boolean>(false);
   const [isTogglingScreen, setIsTogglingScreen] = useState<boolean>(false);
   const [isLeaving, setIsLeaving] = useState<boolean>(false);
-  const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
 
   const micMenuRef = useRef<HTMLDivElement | null>(null);
-  const screenStageRef = useRef<HTMLDivElement | null>(null);
+  const leaveFallbackTimerRef = useRef<number | null>(null);
+  const isStartingScreenShareRef = useRef<boolean>(false);
+  const remoteScreenShareDuringStartRef = useRef<boolean>(false);
+  const localScreenShareStartedAtRef = useRef<number | null>(null);
 
   // Listen to AudioPlaybackStatusChanged for Safari / strict autoplay fallback
   useEffect(() => {
@@ -360,14 +421,13 @@ function MeetingRoomStage({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, [isMicMenuOpen]);
 
-  // Sync fullscreen state with browser
+  // Clean up leave fallback timer on unmount
   useEffect(() => {
-    const handleFullscreenChange = () => {
-      setIsFullscreen(Boolean(document.fullscreenElement));
+    return () => {
+      if (leaveFallbackTimerRef.current !== null) {
+        window.clearTimeout(leaveFallbackTimerRef.current);
+      }
     };
-    document.addEventListener('fullscreenchange', handleFullscreenChange);
-    return () =>
-      document.removeEventListener('fullscreenchange', handleFullscreenChange);
   }, []);
 
   const remoteParticipants = useMemo(
@@ -381,9 +441,51 @@ function MeetingRoomStage({
   );
 
   const activeScreenShareTrack = screenShareTracks[0];
-  const remoteScreenShareActive =
-    screenShareTracks.some((trackRef) => !trackRef.participant.isLocal) ||
-    remoteParticipants.some((p) => p.isScreenShareEnabled);
+  const remoteScreenShareParticipant = useMemo(
+    () =>
+      screenShareTracks.find((trackRef) => !trackRef.participant.isLocal)
+        ?.participant ?? remoteParticipants.find((p) => p.isScreenShareEnabled),
+    [remoteParticipants, screenShareTracks],
+  );
+  const remoteScreenShareActive = Boolean(remoteScreenShareParticipant);
+
+  // Guard against simultaneous screen-share race condition
+  useEffect(() => {
+    if (isStartingScreenShareRef.current && remoteScreenShareActive) {
+      remoteScreenShareDuringStartRef.current = true;
+    }
+
+    if (
+      isScreenShareEnabled &&
+      remoteScreenShareActive &&
+      remoteScreenShareParticipant
+    ) {
+      const startedRecently =
+        localScreenShareStartedAtRef.current !== null &&
+        Date.now() - localScreenShareStartedAtRef.current < 2500;
+      const losesTieBreaker =
+        localParticipant.identity.localeCompare(
+          remoteScreenShareParticipant.identity,
+        ) > 0;
+
+      if (
+        isStartingScreenShareRef.current ||
+        (startedRecently && losesTieBreaker)
+      ) {
+        localScreenShareStartedAtRef.current = null;
+        void localParticipant
+          .setScreenShareEnabled(false)
+          .catch(() => undefined);
+        toast.warning('Only one screen share is allowed at a time.');
+      }
+    }
+  }, [
+    isScreenShareEnabled,
+    localParticipant,
+    remoteScreenShareActive,
+    remoteScreenShareParticipant,
+    toast,
+  ]);
 
   const handleEnableAudio = async () => {
     try {
@@ -396,9 +498,17 @@ function MeetingRoomStage({
 
   const handleToggleMic = async () => {
     if (isTogglingMic) return;
+    const nextEnabled = !isMicrophoneEnabled;
+
+    if (nextEnabled && !navigator.mediaDevices?.getUserMedia) {
+      toast.warning(
+        'Microphone capture is not supported in this browser. You are in listen-only mode.',
+      );
+      return;
+    }
+
     setIsTogglingMic(true);
     try {
-      const nextEnabled = !isMicrophoneEnabled;
       await localParticipant.setMicrophoneEnabled(
         nextEnabled,
         nextEnabled && (activeDeviceId || joinConfig.selectedAudioDeviceId)
@@ -407,10 +517,19 @@ function MeetingRoomStage({
             }
           : undefined,
       );
-    } catch {
-      toast.warning(
-        'Microphone access is blocked. Enable microphone permissions in your browser settings to unmute.',
-      );
+    } catch (err) {
+      const isPermissionError =
+        err instanceof DOMException &&
+        (err.name === 'NotAllowedError' ||
+          err.name === 'PermissionDeniedError');
+
+      if (!isPermissionError && audioDevices.length === 0) {
+        toast.warning(
+          'No microphone was detected on this device. Connect a microphone to unmute.',
+        );
+      } else {
+        toast.warning(getMicrophoneAccessErrorMessage(err, 'in-call'));
+      }
     } finally {
       setIsTogglingMic(false);
     }
@@ -430,7 +549,11 @@ function MeetingRoomStage({
   const handleToggleScreenShare = async () => {
     if (isTogglingScreen) return;
 
-    if (!isScreenShareEnabled && remoteScreenShareActive) {
+    if (
+      !isScreenShareEnabled &&
+      (remoteScreenShareActive ||
+        Boolean(getRemoteScreenShareParticipant(room)))
+    ) {
       toast.warning('Only one screen share is allowed at a time.');
       return;
     }
@@ -438,9 +561,24 @@ function MeetingRoomStage({
     setIsTogglingScreen(true);
     try {
       if (isScreenShareEnabled) {
+        localScreenShareStartedAtRef.current = null;
         await localParticipant.setScreenShareEnabled(false);
       } else {
+        isStartingScreenShareRef.current = true;
+        remoteScreenShareDuringStartRef.current = false;
         await localParticipant.setScreenShareEnabled(true, { audio: true });
+
+        if (
+          remoteScreenShareDuringStartRef.current ||
+          Boolean(getRemoteScreenShareParticipant(room))
+        ) {
+          await localParticipant
+            .setScreenShareEnabled(false)
+            .catch(() => undefined);
+          toast.warning('Only one screen share is allowed at a time.');
+        } else {
+          localScreenShareStartedAtRef.current = Date.now();
+        }
       }
     } catch (err) {
       const isCancelled =
@@ -450,6 +588,8 @@ function MeetingRoomStage({
         toast.error('Failed to start screen sharing.');
       }
     } finally {
+      isStartingScreenShareRef.current = false;
+      remoteScreenShareDuringStartRef.current = false;
       setIsTogglingScreen(false);
     }
   };
@@ -458,64 +598,58 @@ function MeetingRoomStage({
     if (isLeaving) return;
     setIsLeaving(true);
     onIntentionalLeave();
+
+    if (
+      room.state === ConnectionState.Disconnected ||
+      Boolean(disconnectState.connectionError)
+    ) {
+      void room.disconnect(true).catch(() => undefined);
+      onForceLeave();
+      return;
+    }
+
+    leaveFallbackTimerRef.current = window.setTimeout(() => {
+      onForceLeave();
+    }, 1000);
+
     try {
       await room.disconnect(true);
     } catch {
-      // Leave transitions regardless of disconnect promise failure
-    }
-  };
-
-  const handleToggleFullscreen = async () => {
-    if (!screenStageRef.current) return;
-    try {
-      if (document.fullscreenElement) {
-        await document.exitFullscreen();
-      } else {
-        await screenStageRef.current.requestFullscreen();
-      }
-    } catch {
-      // Ignore fullscreen rejection
+      onForceLeave();
     }
   };
 
   const selectedMicId = activeDeviceId || joinConfig.selectedAudioDeviceId;
 
-  if (hasUnexpectedDisconnect) {
+  if (disconnectState.hasUnexpectedDisconnect) {
     return (
-      <div className="min-h-screen bg-background flex flex-col">
-        <header className="border-b border-border bg-surface">
-          <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-3.5">
-            <DaleelLogo size="md" />
-          </div>
-        </header>
-        <main className="flex-1 flex items-center justify-center p-6">
-          <Card className="w-full max-w-md text-center">
-            <CardHeader className="items-center">
-              <div className="mb-2 flex h-12 w-12 items-center justify-center rounded-2xl bg-error-surface text-error">
-                <AlertCircle className="h-6 w-6" />
-              </div>
-              <CardTitle>Disconnected from Meeting</CardTitle>
-              <CardDescription>
-                {getDisconnectDescription(
-                  unexpectedDisconnectReason,
-                  connectionError,
-                )}
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="flex flex-wrap items-center justify-center gap-3 pt-2">
-              <Button variant="primary" size="md" onClick={onReturnToLobby}>
-                Return to Pre-Join Lobby
-              </Button>
-              <Link
-                to={ROUTES.MEETINGS}
-                className={buttonClassName({ variant: 'outline', size: 'md' })}
-              >
-                Back to Meetings
-              </Link>
-            </CardContent>
-          </Card>
-        </main>
-      </div>
+      <MeetingStageShell>
+        <Card className="w-full max-w-md text-center">
+          <CardHeader className="items-center">
+            <div className="mb-2 flex h-12 w-12 items-center justify-center rounded-2xl bg-error-surface text-error">
+              <AlertCircle className="h-6 w-6" />
+            </div>
+            <CardTitle>Disconnected from Meeting</CardTitle>
+            <CardDescription>
+              {getDisconnectDescription(
+                disconnectState.reason,
+                disconnectState.connectionError,
+              )}
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="flex flex-wrap items-center justify-center gap-3 pt-2">
+            <Button variant="primary" size="md" onClick={onReturnToLobby}>
+              Return to Pre-Join Lobby
+            </Button>
+            <Link
+              to={ROUTES.MEETINGS}
+              className={buttonClassName({ variant: 'outline', size: 'md' })}
+            >
+              Back to Meetings
+            </Link>
+          </CardContent>
+        </Card>
+      </MeetingStageShell>
     );
   }
 
@@ -525,6 +659,11 @@ function MeetingRoomStage({
         joinConfig.meeting,
       )
     : null;
+
+  const isDisconnectedStatus =
+    connectionState === ConnectionState.Disconnected ||
+    disconnectState.hasUnexpectedDisconnect ||
+    Boolean(disconnectState.connectionError);
 
   return (
     <div className="min-h-screen bg-background flex flex-col">
@@ -544,19 +683,26 @@ function MeetingRoomStage({
           </div>
 
           <div className="flex items-center gap-2.5">
-            {connectionState === ConnectionState.Connecting && (
+            {isDisconnectedStatus ? (
+              <Badge
+                variant="default"
+                size="sm"
+                className="border-error-border bg-error-surface text-error-foreground"
+              >
+                <AlertCircle className="h-3 w-3 text-error" />
+                <span>Disconnected</span>
+              </Badge>
+            ) : connectionState === ConnectionState.Connecting ? (
               <Badge variant="default" size="sm">
                 <Loader2 className="h-3 w-3 animate-spin" />
                 <span>Connecting...</span>
               </Badge>
-            )}
-            {connectionState === ConnectionState.Connected && (
+            ) : connectionState === ConnectionState.Connected ? (
               <Badge variant="success" size="sm">
                 <UserCheck className="h-3 w-3" />
                 <span>Connected</span>
               </Badge>
-            )}
-            {connectionState === ConnectionState.Reconnecting && (
+            ) : (
               <Badge variant="warning" size="sm">
                 <Loader2 className="h-3 w-3 animate-spin" />
                 <span>Reconnecting...</span>
@@ -568,6 +714,20 @@ function MeetingRoomStage({
 
       {/* Resilience Banners */}
       <div className="mx-auto w-full max-w-7xl px-4 sm:px-6 pt-3 space-y-2">
+        {joinConfig.listenOnly && !isMicrophoneEnabled && (
+          <div
+            role="status"
+            className="flex items-center gap-2.5 rounded-xl border border-warning-border bg-warning-surface px-4 py-2.5 text-xs text-amber-900"
+          >
+            <MicOff className="h-4 w-4 shrink-0 text-amber-700" />
+            <span>
+              <strong>Listen-only mode:</strong> Microphone access is
+              unavailable, so your audio is muted. You can still hear the other
+              participant and share your screen.
+            </span>
+          </div>
+        )}
+
         {!canPlaybackAudio && (
           <div
             role="alert"
@@ -591,25 +751,34 @@ function MeetingRoomStage({
           </div>
         )}
 
-        {connectionState === ConnectionState.Reconnecting && (
-          <div
-            role="status"
-            className="flex items-center gap-2.5 rounded-xl border border-warning-border bg-warning-surface px-4 py-2.5 text-xs font-semibold text-amber-900"
-          >
-            <Loader2 className="h-4 w-4 animate-spin shrink-0 text-amber-700" />
-            <span>
-              Network connection interrupted. Attempting to reconnect...
-            </span>
-          </div>
-        )}
+        {connectionState === ConnectionState.Reconnecting &&
+          !isDisconnectedStatus && (
+            <div
+              role="status"
+              className="flex items-center gap-2.5 rounded-xl border border-warning-border bg-warning-surface px-4 py-2.5 text-xs font-semibold text-amber-900"
+            >
+              <Loader2 className="h-4 w-4 animate-spin shrink-0 text-amber-700" />
+              <span>
+                Network connection interrupted. Attempting to reconnect...
+              </span>
+            </div>
+          )}
 
-        {connectionError && (
+        {isDisconnectedStatus && (
           <div
             role="alert"
-            className="flex items-center gap-2.5 rounded-xl border border-error-border bg-error-surface px-4 py-2.5 text-xs font-medium text-error-foreground"
+            className="flex flex-col gap-2 rounded-xl border border-error-border bg-error-surface px-4 py-2.5 text-xs font-medium text-error-foreground sm:flex-row sm:items-center sm:justify-between"
           >
-            <AlertTriangle className="h-4 w-4 shrink-0 text-error" />
-            <span>{connectionError}</span>
+            <div className="flex items-center gap-2.5">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-error" />
+              <span>
+                {disconnectState.connectionError ||
+                  'Disconnected from the meeting room.'}
+              </span>
+            </div>
+            <Button variant="outline" size="xs" onClick={onReturnToLobby}>
+              Return to Lobby
+            </Button>
           </div>
         )}
       </div>
@@ -619,10 +788,7 @@ function MeetingRoomStage({
         {activeScreenShareTrack ? (
           /* Screen-Share Stage Layout */
           <div className="flex-1 flex flex-col lg:flex-row gap-4 min-h-0">
-            <div
-              ref={screenStageRef}
-              className="flex-1 flex flex-col rounded-2xl border border-border bg-surface shadow-xs overflow-hidden min-h-[340px]"
-            >
+            <div className="flex-1 flex flex-col rounded-2xl border border-border bg-surface shadow-xs overflow-hidden min-h-[340px]">
               <div className="flex items-center justify-between border-b border-border px-4 py-2.5 bg-surface">
                 <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
                   <Monitor className="h-4 w-4 text-primary" />
@@ -632,20 +798,6 @@ function MeetingRoomStage({
                       : `${sharerProfile?.name || 'Participant'} is sharing their screen`}
                   </span>
                 </div>
-                <Button
-                  variant="ghost"
-                  size="xs"
-                  onClick={() => void handleToggleFullscreen()}
-                  leftIcon={
-                    isFullscreen ? (
-                      <Minimize2 className="h-3.5 w-3.5" />
-                    ) : (
-                      <Maximize2 className="h-3.5 w-3.5" />
-                    )
-                  }
-                >
-                  {isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
-                </Button>
               </div>
 
               <div className="flex-1 flex items-center justify-center bg-slate-100 p-2 overflow-hidden">
@@ -658,47 +810,25 @@ function MeetingRoomStage({
 
             {/* Docked Participant Strip */}
             <div className="grid grid-cols-2 lg:grid-cols-1 gap-3 lg:w-72 shrink-0 content-start">
-              <ParticipantCard
-                participant={localParticipant}
+              <ParticipantPair
+                localParticipant={localParticipant}
+                remoteParticipant={remoteParticipant}
+                otherExpectedParticipant={otherExpectedParticipant}
                 meeting={joinConfig.meeting}
-                isLocal
                 compact
               />
-              {remoteParticipant ? (
-                <ParticipantCard
-                  participant={remoteParticipant}
-                  meeting={joinConfig.meeting}
-                  isLocal={false}
-                  compact
-                />
-              ) : (
-                <WaitingParticipantCard
-                  otherParticipant={otherExpectedParticipant}
-                  compact
-                />
-              )}
             </div>
           </div>
         ) : (
           /* Clean 1-on-1 Audio-Only Layout */
           <div className="flex-1 flex items-center justify-center py-6">
             <div className="w-full max-w-4xl grid grid-cols-1 md:grid-cols-2 gap-6">
-              <ParticipantCard
-                participant={localParticipant}
+              <ParticipantPair
+                localParticipant={localParticipant}
+                remoteParticipant={remoteParticipant}
+                otherExpectedParticipant={otherExpectedParticipant}
                 meeting={joinConfig.meeting}
-                isLocal
               />
-              {remoteParticipant ? (
-                <ParticipantCard
-                  participant={remoteParticipant}
-                  meeting={joinConfig.meeting}
-                  isLocal={false}
-                />
-              ) : (
-                <WaitingParticipantCard
-                  otherParticipant={otherExpectedParticipant}
-                />
-              )}
             </div>
           </div>
         )}
@@ -769,7 +899,7 @@ function MeetingRoomStage({
                             void handleSelectMicDevice(device.deviceId)
                           }
                           className={cn(
-                            'flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition-colors cursor-pointer',
+                            'flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-700 active:scale-[0.985] cursor-pointer',
                             isSelected
                               ? 'bg-teal-50 font-semibold text-teal-800'
                               : 'text-foreground hover:bg-slate-100',
@@ -831,13 +961,19 @@ export function InCallRoom({
 }: InCallRoomProps) {
   const toast = useToast();
   const isIntentionalLeaveRef = useRef<boolean>(false);
+  const hasCompletedLeaveRef = useRef<boolean>(false);
 
-  const [hasUnexpectedDisconnect, setHasUnexpectedDisconnect] =
-    useState<boolean>(false);
-  const [unexpectedDisconnectReason, setUnexpectedDisconnectReason] = useState<
-    DisconnectReason | undefined
-  >(undefined);
-  const [connectionError, setConnectionError] = useState<string | null>(null);
+  const [disconnectState, setDisconnectState] = useState<DisconnectState>({
+    hasUnexpectedDisconnect: false,
+    reason: undefined,
+    connectionError: null,
+  });
+
+  const completeLeave = useCallback(() => {
+    if (hasCompletedLeaveRef.current) return;
+    hasCompletedLeaveRef.current = true;
+    onLeave();
+  }, [onLeave]);
 
   const handleIntentionalLeave = useCallback(() => {
     isIntentionalLeaveRef.current = true;
@@ -846,17 +982,23 @@ export function InCallRoom({
   const handleDisconnected = useCallback(
     (reason?: DisconnectReason) => {
       if (isIntentionalLeaveRef.current) {
-        onLeave();
+        completeLeave();
         return;
       }
-      setUnexpectedDisconnectReason(reason);
-      setHasUnexpectedDisconnect(true);
+      setDisconnectState((prev) => ({
+        ...prev,
+        hasUnexpectedDisconnect: true,
+        reason,
+      }));
     },
-    [onLeave],
+    [completeLeave],
   );
 
   const handleError = useCallback((err: Error) => {
-    setConnectionError(err.message || 'An unexpected media error occurred.');
+    setDisconnectState((prev) => ({
+      ...prev,
+      connectionError: err.message || 'An unexpected media error occurred.',
+    }));
   }, []);
 
   const handleMediaDeviceFailure = useCallback(
@@ -895,10 +1037,9 @@ export function InCallRoom({
       <MeetingRoomStage
         joinConfig={joinConfig}
         currentUserId={currentUserId}
-        unexpectedDisconnectReason={unexpectedDisconnectReason}
-        hasUnexpectedDisconnect={hasUnexpectedDisconnect}
-        connectionError={connectionError}
+        disconnectState={disconnectState}
         onIntentionalLeave={handleIntentionalLeave}
+        onForceLeave={completeLeave}
         onReturnToLobby={onReturnToLobby}
       />
     </LiveKitRoom>

@@ -14,6 +14,12 @@ export interface JoinWindowInfo {
   windowEnd: Date | null;
 }
 
+export interface JoinWindowMessage {
+  title: string;
+  description: string;
+  shortHint: string;
+}
+
 export function getOtherMeetingParticipant(
   meeting: Meeting,
   currentUserId: string | undefined,
@@ -120,4 +126,78 @@ export function formatMeetingWindow(
   }
 
   return `${formatMeetingDateTime(start)} – ${formatMeetingDateTime(end)}`;
+}
+
+export function getJoinWindowMessage(
+  windowInfo: JoinWindowInfo,
+): JoinWindowMessage | null {
+  if (windowInfo.state === 'open') {
+    return null;
+  }
+
+  if (windowInfo.state === 'cancelled') {
+    return {
+      title: 'Meeting Cancelled',
+      description:
+        'This meeting has been cancelled and can no longer be joined.',
+      shortHint: 'This meeting has been cancelled.',
+    };
+  }
+
+  if (windowInfo.state === 'too-early') {
+    const shortTime = windowInfo.windowStart
+      ? windowInfo.windowStart.toLocaleTimeString([], {
+          hour: 'numeric',
+          minute: '2-digit',
+        })
+      : null;
+
+    return {
+      title: 'Meeting Has Not Opened Yet',
+      description: windowInfo.windowStart
+        ? `You can enter the pre-join lobby starting ${MEETING_EARLY_JOIN_MINUTES} minutes before the scheduled start (${formatMeetingDateTime(windowInfo.windowStart)}).`
+        : `You can enter the pre-join lobby starting ${MEETING_EARLY_JOIN_MINUTES} minutes before the scheduled start.`,
+      shortHint: shortTime
+        ? `Join opens ${MEETING_EARLY_JOIN_MINUTES} min prior (${shortTime})`
+        : `Join opens ${MEETING_EARLY_JOIN_MINUTES} min prior`,
+    };
+  }
+
+  return {
+    title: 'Meeting Join Window Expired',
+    description: windowInfo.windowEnd
+      ? `The ${MEETING_LATE_GRACE_MINUTES}-minute grace period after the scheduled end time closed on ${formatMeetingDateTime(windowInfo.windowEnd)}.`
+      : 'This meeting is outside its allowed join window.',
+    shortHint: 'Join window has expired.',
+  };
+}
+
+export function getMicrophoneAccessErrorMessage(
+  err: unknown,
+  context: 'lobby' | 'in-call' = 'lobby',
+): string {
+  if (err instanceof DOMException) {
+    if (
+      err.name === 'NotAllowedError' ||
+      err.name === 'PermissionDeniedError'
+    ) {
+      return context === 'lobby'
+        ? 'Microphone permission was denied. Enable microphone access in your browser site settings and refresh, or continue in listen-only mode.'
+        : 'Microphone access is blocked. Enable microphone permissions in your browser settings to unmute.';
+    }
+    if (err.name === 'NotFoundError' || err.name === 'DevicesNotFoundError') {
+      return context === 'lobby'
+        ? 'No microphone was detected on this device. Connect a microphone to speak, or continue in listen-only mode.'
+        : 'No microphone was detected on this device. Connect a microphone to unmute.';
+    }
+    if (err.name === 'NotReadableError' || err.name === 'TrackStartError') {
+      return context === 'lobby'
+        ? 'Your microphone is currently in use by another application. You can still join in listen-only mode.'
+        : 'Your microphone is currently in use by another application.';
+    }
+  }
+
+  return context === 'lobby'
+    ? 'Could not access your microphone. Check browser permissions or join in listen-only mode.'
+    : 'Unable to enable your microphone. Check your device connection or browser permissions.';
 }

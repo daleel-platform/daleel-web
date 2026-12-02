@@ -27,7 +27,6 @@ import {
   CardTitle,
 } from '@/components/card';
 import { TextInput } from '@/components/text-input';
-import { useCurrentUser } from '@/features/auth/hooks/use-current-user';
 import {
   useCreateMeeting,
   useMeetings,
@@ -37,16 +36,21 @@ import {
   type CreateMeetingFormData,
 } from '@/features/meetings/schemas/meetings.schemas';
 import type {
-  Meeting,
+  MeetingCurrentUser,
   MeetingStatus,
 } from '@/features/meetings/types/meeting.types';
 import {
   formatMeetingWindow,
   getJoinWindowInfo,
+  getJoinWindowMessage,
   getOtherMeetingParticipant,
 } from '@/features/meetings/utils/meeting-helpers';
 import { useToast } from '@/hooks/use-toast';
 import { ROUTES } from '@/routes/paths';
+
+export interface MeetingsListViewProps {
+  currentUser?: MeetingCurrentUser;
+}
 
 const STATUS_BADGE_MAP: Record<
   MeetingStatus,
@@ -57,23 +61,8 @@ const STATUS_BADGE_MAP: Record<
   CANCELLED: { label: 'Cancelled', variant: 'default' },
 };
 
-function getWindowHint(meeting: Meeting): string | null {
-  const windowInfo = getJoinWindowInfo(meeting);
-  if (windowInfo.state === 'cancelled') {
-    return 'This meeting has been cancelled.';
-  }
-  if (windowInfo.state === 'too-early' && windowInfo.windowStart) {
-    return `Join opens 30 min prior (${windowInfo.windowStart.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })})`;
-  }
-  if (windowInfo.state === 'expired') {
-    return 'Join window has expired.';
-  }
-  return null;
-}
-
-export function MeetingsListView() {
+export function MeetingsListView({ currentUser }: MeetingsListViewProps) {
   const toast = useToast();
-  const { data: currentUser } = useCurrentUser();
   const {
     data: meetings = [],
     isLoading,
@@ -167,7 +156,7 @@ export function MeetingsListView() {
         </div>
 
         {currentUser?.id && (
-          <div className="flex items-center gap-2 rounded-xl border border-amber-200/80 bg-white px-3 py-2 shrink-0">
+          <div className="flex items-center gap-2 rounded-xl border border-amber-200/80 bg-surface px-3 py-2 shrink-0">
             <div className="text-left">
               <p className="text-[10px] font-semibold uppercase tracking-wider text-muted">
                 Your User UUID
@@ -248,8 +237,9 @@ export function MeetingsListView() {
                     Optional Schedule Window
                   </span>
                   {hasAnyScheduleValue && (
-                    <button
-                      type="button"
+                    <Button
+                      variant="ghost"
+                      size="xs"
                       onClick={() => {
                         setValue('scheduledStartAt', '', {
                           shouldValidate: true,
@@ -258,10 +248,10 @@ export function MeetingsListView() {
                           shouldValidate: true,
                         });
                       }}
-                      className="text-xs font-medium text-primary hover:underline cursor-pointer"
+                      className="text-primary hover:text-teal-800 focus-visible:ring-teal-700"
                     >
                       Clear (Ad-hoc)
-                    </button>
+                    </Button>
                   )}
                 </div>
 
@@ -367,7 +357,9 @@ export function MeetingsListView() {
                   currentUser?.id,
                 );
                 const statusBadge = STATUS_BADGE_MAP[meeting.status];
-                const windowHint = getWindowHint(meeting);
+                const windowHint =
+                  getJoinWindowMessage(getJoinWindowInfo(meeting))?.shortHint ??
+                  null;
 
                 return (
                   <Card key={meeting.id} className="p-5">
