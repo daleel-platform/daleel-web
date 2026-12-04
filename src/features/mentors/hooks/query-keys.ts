@@ -7,4 +7,8 @@ export const mentorQueryKeys = {
   detail: (id: string) => [...mentorQueryKeys.all, 'detail', id] as const,
   recommendations: (limit?: number) =>
     [...mentorQueryKeys.all, 'recommendations', limit] as const,
+  favorites: () => [...mentorQueryKeys.all, 'favorites'] as const,
+  favoritesList: (params?: MentorQueryParams) =>
+    [...mentorQueryKeys.favorites(), 'list', params ?? {}] as const,
+  favoriteIds: () => [...mentorQueryKeys.favorites(), 'ids'] as const,
 };
