@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { RefreshCw, Search } from 'lucide-react';
 import { Button } from '@/components/button';
 import type { MentorItem } from '../types/mentor.types';
@@ -10,6 +11,10 @@ export interface MentorGridProps {
   errorMessage?: string;
   onRetry: () => void;
   onResetFilters: () => void;
+  emptyTitle?: string;
+  emptyDescription?: string;
+  emptyActionLabel?: string;
+  emptyIcon?: ReactNode;
 }
 
 export function MentorGrid({
@@ -19,6 +24,10 @@ export function MentorGrid({
   errorMessage,
   onRetry,
   onResetFilters,
+  emptyTitle = 'No mentors found',
+  emptyDescription = "We couldn't find any mentors matching your criteria. Try adjusting your search query, skills, or experience level.",
+  emptyActionLabel = 'Clear Filters',
+  emptyIcon,
 }: MentorGridProps) {
   if (isLoading) {
     return (
@@ -78,15 +87,14 @@ export function MentorGrid({
     return (
       <div className="rounded-2xl border border-dashed border-slate-200 bg-white p-12 text-center space-y-3">
         <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-100 text-slate-400">
-          <Search className="h-6 w-6" />
+          {emptyIcon ?? <Search className="h-6 w-6" />}
         </div>
-        <h3 className="text-base font-bold text-slate-900">No mentors found</h3>
+        <h3 className="text-base font-bold text-slate-900">{emptyTitle}</h3>
         <p className="text-xs text-slate-500 max-w-sm mx-auto leading-relaxed">
-          We couldn&apos;t find any mentors matching your criteria. Try
-          adjusting your search query, skills, or experience level.
+          {emptyDescription}
         </p>
         <Button variant="outline" size="sm" onClick={onResetFilters}>
-          Clear Filters
+          {emptyActionLabel}
         </Button>
       </div>
     );

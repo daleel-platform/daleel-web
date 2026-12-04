@@ -56,3 +56,12 @@ export interface MentorRecommendationsResponse {
   isFallback: boolean;
   semanticScoring: boolean;
 }
+
+export interface FavoriteMentorStatusResponse {
+  mentorId: string;
+  isFavorited: boolean;
+}
+
+export interface FavoriteMentorIdsResponse {
+  mentorIds: string[];
+}
