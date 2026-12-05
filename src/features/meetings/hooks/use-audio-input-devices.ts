@@ -47,6 +47,16 @@ export function useAudioInputDevices(): UseAudioInputDevicesResult {
     useState<boolean>(false);
   const [isLoading, setIsLoading] = useState<boolean>(false);
 
+  const applyRawDevices = useCallback(
+    (raw: MediaDeviceInfo[]): AudioInputDeviceOption[] => {
+      const { options, hasUnlabeled } = normalizeAudioInputs(raw);
+      setDevices(options);
+      setHasUnlabeledDevices(hasUnlabeled);
+      return options;
+    },
+    [],
+  );
+
   const refreshDevices = useCallback(async (): Promise<
     AudioInputDeviceOption[]
   > => {
@@ -59,16 +69,13 @@ export function useAudioInputDevices(): UseAudioInputDevicesResult {
     setIsLoading(true);
     try {
       const raw = await navigator.mediaDevices.enumerateDevices();
-      const { options, hasUnlabeled } = normalizeAudioInputs(raw);
-      setDevices(options);
-      setHasUnlabeledDevices(hasUnlabeled);
-      return options;
+      return applyRawDevices(raw);
     } catch {
       return [];
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [applyRawDevices]);
 
   useEffect(() => {
     const mediaDevices = navigator.mediaDevices;
@@ -81,9 +88,7 @@ export function useAudioInputDevices(): UseAudioInputDevicesResult {
         .enumerateDevices()
         .then((raw) => {
           if (cancelled) return;
-          const { options, hasUnlabeled } = normalizeAudioInputs(raw);
-          setDevices(options);
-          setHasUnlabeledDevices(hasUnlabeled);
+          applyRawDevices(raw);
         })
         .catch(() => undefined);
     };
@@ -101,7 +106,7 @@ export function useAudioInputDevices(): UseAudioInputDevicesResult {
       cancelled = true;
       mediaDevices.removeEventListener('devicechange', loadDevices);
     };
-  }, []);
+  }, [applyRawDevices]);
 
   return {
     devices,

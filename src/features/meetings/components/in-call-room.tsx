@@ -203,10 +203,9 @@ function ParticipantTile({
           <>
             <span
               className={cn(
-                'absolute rounded-full bg-teal-500/20 animate-ping',
+                'absolute rounded-full bg-teal-500/20 animate-[ping_1.8s_cubic-bezier(0,0,0.2,1)_infinite]',
                 compact ? 'h-16 w-16' : 'h-28 w-28',
               )}
-              style={{ animationDuration: '1.8s' }}
               aria-hidden="true"
             />
             <span
@@ -386,6 +385,9 @@ function MeetingRoomStage({
   const [isTogglingMic, setIsTogglingMic] = useState<boolean>(false);
   const [isTogglingScreen, setIsTogglingScreen] = useState<boolean>(false);
   const [isLeaving, setIsLeaving] = useState<boolean>(false);
+  const [isListenOnly, setIsListenOnly] = useState<boolean>(
+    joinConfig.listenOnly,
+  );
   const [elapsedSeconds, setElapsedSeconds] = useState<number>(0);
 
   const micMenuRef = useRef<HTMLDivElement | null>(null);
@@ -394,16 +396,14 @@ function MeetingRoomStage({
   const remoteScreenShareDuringStartRef = useRef<boolean>(false);
   const localScreenShareStartedAtRef = useRef<number | null>(null);
 
-  // Gracefully disconnect on tab close / refresh so the remote participant updates immediately
+  // Gracefully disconnect on pagehide (actual tab close/unload) so the remote participant updates immediately
   useEffect(() => {
     const handlePageHide = () => {
       void room.disconnect(true);
     };
     window.addEventListener('pagehide', handlePageHide);
-    window.addEventListener('beforeunload', handlePageHide);
     return () => {
       window.removeEventListener('pagehide', handlePageHide);
-      window.removeEventListener('beforeunload', handlePageHide);
     };
   }, [room]);
 
@@ -588,6 +588,7 @@ function MeetingRoomStage({
         audio: true,
       });
       probeStream.getTracks().forEach((track) => track.stop());
+      setIsListenOnly(false);
       await refreshDevices();
     } catch (err) {
       toast.warning(getMicrophoneAccessErrorMessage(err, 'in-call'));
@@ -615,6 +616,7 @@ function MeetingRoomStage({
           : undefined,
       );
       if (nextEnabled) {
+        setIsListenOnly(false);
         void refreshDevices();
       }
     } catch (err) {
@@ -761,16 +763,28 @@ function MeetingRoomStage({
       )
     : null;
 
-  // Never flash "Disconnected" during initial handshake before first connection
+  // Never flash "Disconnected" during initial handshake or for non-fatal errors while connected
   const isDisconnectedStatus =
     (hasConnectedOnce && connectionState === ConnectionState.Disconnected) ||
     disconnectState.hasUnexpectedDisconnect ||
-    Boolean(disconnectState.connectionError);
+    (Boolean(disconnectState.connectionError) &&
+      connectionState !== ConnectionState.Connected);
 
   const isConnectingStatus =
     !isDisconnectedStatus &&
     (connectionState === ConnectionState.Connecting ||
       (!hasConnectedOnce && connectionState === ConnectionState.Disconnected));
+
+  const showListenOnlyBanner = isListenOnly && !isMicrophoneEnabled;
+  const showAutoplayBanner = !canPlaybackAudio;
+  const showReconnectingBanner =
+    connectionState === ConnectionState.Reconnecting && !isDisconnectedStatus;
+  const showDisconnectedBanner = isDisconnectedStatus;
+  const hasAnyBanner =
+    showListenOnlyBanner ||
+    showAutoplayBanner ||
+    showReconnectingBanner ||
+    showDisconnectedBanner;
 
   const participantCount = remoteParticipant ? 2 : 1;
 
@@ -790,7 +804,7 @@ function MeetingRoomStage({
 
         <div className="flex items-center gap-2.5 shrink-0">
           {hasConnectedOnce && !isDisconnectedStatus && (
-            <span className="hidden sm:inline-flex items-center rounded-full border border-border bg-surface px-2.5 py-1 text-xs font-mono font-semibold text-foreground-secondary tabular-nums">
+            <span className="hidden sm:inline-flex items-center rounded-full border border-border bg-surface px-2.5 py-1 text-xs font-semibold text-foreground-secondary tabular-nums">
               {formatCallDuration(elapsedSeconds)}
             </span>
           )}
@@ -824,13 +838,9 @@ function MeetingRoomStage({
       </header>
 
       {/* Compact Resilience Banners (only when active) */}
-      {(joinConfig.listenOnly && !isMicrophoneEnabled) ||
-      !canPlaybackAudio ||
-      (connectionState === ConnectionState.Reconnecting &&
-        !isDisconnectedStatus) ||
-      isDisconnectedStatus ? (
+      {hasAnyBanner && (
         <div className="shrink-0 mx-auto w-full max-w-6xl px-4 sm:px-6 pt-2 space-y-2">
-          {joinConfig.listenOnly && !isMicrophoneEnabled && (
+          {showListenOnlyBanner && (
             <div
               role="status"
               className="flex items-center gap-2.5 rounded-2xl border border-warning-border bg-warning-surface px-4 py-2 text-xs text-amber-900"
@@ -844,7 +854,7 @@ function MeetingRoomStage({
             </div>
           )}
 
-          {!canPlaybackAudio && (
+          {showAutoplayBanner && (
             <div
               role="alert"
               className="flex flex-col gap-2 rounded-2xl border border-amber-300 bg-warning-surface px-4 py-2.5 sm:flex-row sm:items-center sm:justify-between"
@@ -868,20 +878,19 @@ function MeetingRoomStage({
             </div>
           )}
 
-          {connectionState === ConnectionState.Reconnecting &&
-            !isDisconnectedStatus && (
-              <div
-                role="status"
-                className="flex items-center gap-2.5 rounded-2xl border border-warning-border bg-warning-surface px-4 py-2 text-xs font-semibold text-amber-900"
-              >
-                <Loader2 className="h-4 w-4 animate-spin shrink-0 text-amber-700" />
-                <span>
-                  Network connection interrupted. Attempting to reconnect...
-                </span>
-              </div>
-            )}
+          {showReconnectingBanner && (
+            <div
+              role="status"
+              className="flex items-center gap-2.5 rounded-2xl border border-warning-border bg-warning-surface px-4 py-2 text-xs font-semibold text-amber-900"
+            >
+              <Loader2 className="h-4 w-4 animate-spin shrink-0 text-amber-700" />
+              <span>
+                Network connection interrupted. Attempting to reconnect...
+              </span>
+            </div>
+          )}
 
-          {isDisconnectedStatus && (
+          {showDisconnectedBanner && (
             <div
               role="alert"
               className="flex flex-col gap-2 rounded-2xl border border-error-border bg-error-surface px-4 py-2.5 text-xs font-medium text-error-foreground sm:flex-row sm:items-center sm:justify-between"
@@ -904,7 +913,7 @@ function MeetingRoomStage({
             </div>
           )}
         </div>
-      ) : null}
+      )}
 
       {/* Main Google Meet Stage */}
       <main className="flex-1 min-h-0 w-full max-w-7xl mx-auto px-4 sm:px-6 py-3 flex">
@@ -1039,7 +1048,7 @@ function MeetingRoomStage({
                       type="button"
                       onClick={() => void refreshDevices()}
                       aria-label="Refresh microphone list"
-                      className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-muted hover:bg-slate-100 hover:text-foreground transition-colors cursor-pointer"
+                      className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-muted hover:bg-slate-100 hover:text-foreground transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-700 active:scale-[0.985] cursor-pointer"
                     >
                       <RefreshCw
                         className={cn(
@@ -1130,7 +1139,7 @@ function MeetingRoomStage({
               ) : (
                 <>
                   <Monitor className="h-4 w-4" />
-                  <span className="hidden sm:inline">Present</span>
+                  <span className="hidden sm:inline">Share Screen</span>
                 </>
               )}
             </button>

@@ -83,6 +83,7 @@ export function PreJoinLobby({
   const animationFrameRef = useRef<number | null>(null);
   const previewRequestIdRef = useRef<number>(0);
   const activeDeviceIdRef = useRef<string>('');
+  const wasListenOnlyRef = useRef<boolean>(false);
 
   const stopPreviewHardware = useCallback(() => {
     if (animationFrameRef.current !== null) {
@@ -208,6 +209,10 @@ export function PreJoinLobby({
           animationFrameRef.current = requestAnimationFrame(updateLevel);
         }
 
+        if (wasListenOnlyRef.current) {
+          wasListenOnlyRef.current = false;
+          setInitialMuted(false);
+        }
         setIsCheckingMic(false);
       } catch (err) {
         // Always enumerate available inputs even when getUserMedia fails (e.g. busy default mic)
@@ -219,6 +224,7 @@ export function PreJoinLobby({
           setSelectedDeviceId(inputs[0].deviceId);
         }
 
+        wasListenOnlyRef.current = true;
         setListenOnly(true);
         setInitialMuted(true);
         setMicLevel(0);
@@ -686,7 +692,7 @@ export function PreJoinLobby({
               leftIcon={<Video className="h-4 w-4" />}
               className="rounded-full px-7"
             >
-              Join now
+              Join Meeting
             </Button>
             <Link
               to={ROUTES.MEETINGS}
