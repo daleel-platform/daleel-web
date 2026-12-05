@@ -7,7 +7,6 @@ import {
   useConnectionState,
   useIsSpeaking,
   useLocalParticipant,
-  useMediaDeviceSelect,
   useParticipants,
   useRoomContext,
   useTrackMutedIndicator,
@@ -19,6 +18,7 @@ import {
   type MediaDeviceFailure,
   type Participant,
   type Room,
+  type RoomOptions,
   RoomEvent,
   Track,
 } from 'livekit-client';
@@ -33,7 +33,8 @@ import {
   Monitor,
   MonitorOff,
   PhoneOff,
-  UserCheck,
+  RefreshCw,
+  Users,
   Volume2,
 } from 'lucide-react';
 
@@ -50,6 +51,7 @@ import {
 } from '@/components/card';
 import { DaleelLogo } from '@/components/logo';
 import { MeetingStageShell } from '@/features/meetings/components/meeting-stage-shell';
+import { useAudioInputDevices } from '@/features/meetings/hooks/use-audio-input-devices';
 import type {
   Meeting,
   MeetingJoinConfig,
@@ -70,7 +72,7 @@ export interface InCallRoomProps {
   onReturnToLobby: () => void;
 }
 
-interface ParticipantCardProps {
+interface ParticipantTileProps {
   participant: Participant;
   meeting: Meeting;
   isLocal: boolean;
@@ -94,6 +96,27 @@ function resolveParticipantProfile(
   };
 }
 
+function formatCallDuration(totalSeconds: number): string {
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  if (hours > 0) {
+    return `${hours}:${pad(minutes)}:${pad(seconds)}`;
+  }
+  return `${pad(minutes)}:${pad(seconds)}`;
+}
+
+function isBenignDisconnectError(err: Error): boolean {
+  const msg = err.message.toLowerCase();
+  return (
+    msg.includes('client initiated disconnect') ||
+    msg.includes('aborted') ||
+    msg.includes('cancelled') ||
+    msg.includes('canceled')
+  );
+}
+
 function getDisconnectDescription(
   reason: DisconnectReason | undefined,
   connectionError: string | null,
@@ -113,12 +136,12 @@ function getDisconnectDescription(
   return 'Your connection to the meeting room was lost.';
 }
 
-function ParticipantCard({
+function ParticipantTile({
   participant,
   meeting,
   isLocal,
   compact = false,
-}: ParticipantCardProps) {
+}: ParticipantTileProps) {
   const isSpeaking = useIsSpeaking(participant);
   const { isMuted: isTrackMuted } = useTrackMutedIndicator({
     participant,
@@ -126,117 +149,136 @@ function ParticipantCard({
   });
 
   const isMicMuted = !participant.isMicrophoneEnabled || isTrackMuted;
+  const isActiveSpeaker = isSpeaking && !isMicMuted;
   const profile = resolveParticipantProfile(participant, meeting);
 
   return (
-    <Card
+    <div
       className={cn(
-        'relative flex flex-col items-center justify-center text-center transition-all duration-150',
-        compact ? 'p-4' : 'p-8 min-h-[260px]',
-        isSpeaking && !isMicMuted
-          ? 'border-teal-500 ring-2 ring-teal-500/25 shadow-md'
-          : 'border-border',
+        'relative flex flex-col items-center justify-center overflow-hidden rounded-3xl border bg-surface transition-all duration-200 select-none',
+        compact ? 'min-h-[152px] p-4' : 'h-full min-h-[240px] p-6',
+        isActiveSpeaker
+          ? 'border-primary ring-2 ring-teal-600/25 shadow-md'
+          : 'border-border shadow-xs',
       )}
     >
-      <div className="absolute top-3.5 right-3.5">
-        <span
+      {/* Subtle Daleel teal radial glow behind speaking avatar */}
+      <div
+        className={cn(
+          'pointer-events-none absolute inset-0 transition-opacity duration-300 bg-[radial-gradient(circle_at_center,rgba(15,118,110,0.11)_0%,transparent_65%)]',
+          isActiveSpeaker ? 'opacity-100' : 'opacity-35',
+        )}
+        aria-hidden="true"
+      />
+
+      {/* Top-right compact audio indicator */}
+      <div className="absolute top-3.5 right-3.5 z-10">
+        {isMicMuted ? (
+          <span
+            title="Muted"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-red-200 bg-red-50 text-red-600 shadow-2xs"
+          >
+            <MicOff className="h-3.5 w-3.5" />
+            <span className="sr-only">Muted</span>
+          </span>
+        ) : (
+          <span
+            title={isActiveSpeaker ? 'Speaking' : 'Microphone on'}
+            className={cn(
+              'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors',
+              isActiveSpeaker
+                ? 'border-teal-300 bg-teal-50 text-teal-800'
+                : 'border-border bg-background/85 text-muted',
+            )}
+          >
+            <Mic className="h-3 w-3" />
+            {isActiveSpeaker && !compact && <span>Speaking</span>}
+          </span>
+        )}
+      </div>
+
+      {/* Centered Avatar + Concentric Speaking Pulse */}
+      <div className="relative flex items-center justify-center">
+        {isActiveSpeaker && (
+          <>
+            <span
+              className={cn(
+                'absolute rounded-full bg-teal-500/20 animate-ping',
+                compact ? 'h-16 w-16' : 'h-28 w-28',
+              )}
+              style={{ animationDuration: '1.8s' }}
+              aria-hidden="true"
+            />
+            <span
+              className={cn(
+                'absolute rounded-full border-2 border-primary/40 bg-teal-500/10 transition-transform duration-150 scale-110',
+                compact ? 'h-16 w-16' : 'h-28 w-28',
+              )}
+              aria-hidden="true"
+            />
+          </>
+        )}
+        <Avatar
+          name={profile.name}
+          src={profile.avatarUrl ?? undefined}
+          size={compact ? 'lg' : 'xl'}
           className={cn(
-            'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold',
-            isMicMuted
-              ? 'border-red-200 bg-red-50 text-red-700'
-              : isSpeaking
-                ? 'border-teal-200 bg-teal-50 text-teal-800'
-                : 'border-slate-200 bg-slate-50 text-slate-700',
+            'relative shadow-sm ring-4 ring-surface transition-transform duration-150',
+            !compact && 'h-24 w-24 text-2xl',
+            isActiveSpeaker && 'scale-[1.03]',
           )}
-        >
-          {isMicMuted ? (
-            <>
-              <MicOff className="h-3 w-3" />
-              <span>Muted</span>
-            </>
-          ) : (
-            <>
-              <Mic className="h-3 w-3" />
-              <span>{isSpeaking ? 'Speaking' : 'Live'}</span>
-            </>
+        />
+      </div>
+
+      {/* Bottom-left Google Meet-style frosted name pill */}
+      <div className="absolute bottom-3.5 left-3.5 z-10 max-w-[calc(100%-2rem)]">
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-border/80 bg-background/90 px-3 py-1 text-xs font-semibold text-foreground shadow-2xs backdrop-blur-sm truncate">
+          <span className="truncate">{profile.name}</span>
+          {isLocal && (
+            <span className="shrink-0 text-[11px] font-medium text-primary">
+              (You)
+            </span>
           )}
         </span>
       </div>
-
-      <Avatar
-        name={profile.name}
-        src={profile.avatarUrl ?? undefined}
-        size={compact ? 'lg' : 'xl'}
-        status="online"
-        className={cn(
-          'transition-transform duration-150',
-          isSpeaking && !isMicMuted && 'scale-105',
-        )}
-      />
-
-      <div className="mt-3.5 space-y-1">
-        <div className="flex items-center justify-center gap-1.5">
-          <p
-            className={cn(
-              'font-bold text-foreground',
-              compact ? 'text-sm' : 'text-base',
-            )}
-          >
-            {profile.name}
-          </p>
-          {isLocal && (
-            <Badge variant="primary" size="sm">
-              You
-            </Badge>
-          )}
-        </div>
-        <p className="text-xs text-muted">
-          {isLocal ? 'Connected in room' : 'Connected participant'}
-        </p>
-      </div>
-    </Card>
+    </div>
   );
 }
 
-interface WaitingParticipantCardProps {
+interface WaitingParticipantTileProps {
   otherParticipant: MeetingParticipant;
   compact?: boolean;
 }
 
-function WaitingParticipantCard({
+function WaitingParticipantTile({
   otherParticipant,
   compact = false,
-}: WaitingParticipantCardProps) {
+}: WaitingParticipantTileProps) {
   return (
-    <Card
+    <div
       className={cn(
-        'relative flex flex-col items-center justify-center text-center border-dashed border-border-strong bg-background/60',
-        compact ? 'p-4' : 'p-8 min-h-[260px]',
+        'relative flex flex-col items-center justify-center overflow-hidden rounded-3xl border border-dashed border-border-strong bg-surface/65 text-center select-none',
+        compact ? 'min-h-[152px] p-4' : 'h-full min-h-[240px] p-6',
       )}
     >
-      <div className="absolute top-3.5 right-3.5">
-        <Badge variant="default" size="sm">
-          Waiting
-        </Badge>
-      </div>
       <Avatar
         name={otherParticipant.name}
         src={otherParticipant.avatarUrl ?? undefined}
         size={compact ? 'lg' : 'xl'}
-        className="opacity-70"
+        className={cn('opacity-65', !compact && 'h-24 w-24 text-2xl')}
       />
-      <div className="mt-3.5 space-y-1">
-        <p
-          className={cn(
-            'font-bold text-foreground-secondary',
-            compact ? 'text-sm' : 'text-base',
-          )}
-        >
+
+      <p className="mt-4 text-xs font-medium text-muted flex items-center gap-2">
+        <span className="h-2 w-2 rounded-full bg-amber-400 animate-pulse" />
+        <span>Waiting for {otherParticipant.name}...</span>
+      </p>
+
+      <div className="absolute bottom-3.5 left-3.5 max-w-[calc(100%-2rem)]">
+        <span className="inline-flex items-center rounded-full border border-border/70 bg-background/85 px-3 py-1 text-xs font-semibold text-muted truncate">
           {otherParticipant.name}
-        </p>
-        <p className="text-xs text-muted">Waiting for participant to join...</p>
+        </span>
       </div>
-    </Card>
+    </div>
   );
 }
 
@@ -275,21 +317,21 @@ function ParticipantPair({
 }: ParticipantPairProps) {
   return (
     <>
-      <ParticipantCard
+      <ParticipantTile
         participant={localParticipant}
         meeting={meeting}
         isLocal
         compact={compact}
       />
       {remoteParticipant ? (
-        <ParticipantCard
+        <ParticipantTile
           participant={remoteParticipant}
           meeting={meeting}
           isLocal={false}
           compact={compact}
         />
       ) : (
-        <WaitingParticipantCard
+        <WaitingParticipantTile
           otherParticipant={otherExpectedParticipant}
           compact={compact}
         />
@@ -301,6 +343,7 @@ function ParticipantPair({
 interface MeetingRoomStageProps {
   joinConfig: MeetingJoinConfig;
   currentUserId: string | undefined;
+  hasConnectedOnce: boolean;
   disconnectState: DisconnectState;
   onIntentionalLeave: () => void;
   onForceLeave: () => void;
@@ -310,6 +353,7 @@ interface MeetingRoomStageProps {
 function MeetingRoomStage({
   joinConfig,
   currentUserId,
+  hasConnectedOnce,
   disconnectState,
   onIntentionalLeave,
   onForceLeave,
@@ -325,17 +369,17 @@ function MeetingRoomStage({
 
   const {
     devices: audioDevices,
-    activeDeviceId,
-    setActiveMediaDevice,
-  } = useMediaDeviceSelect({
-    kind: 'audioinput',
-    room,
-    requestPermissions: false,
-    onError: (err) => {
-      toast.error(err.message || 'Unable to switch microphone device.');
-    },
-  });
+    hasUnlabeledDevices,
+    isLoading: isLoadingDevices,
+    refreshDevices,
+  } = useAudioInputDevices();
 
+  const [activeDeviceId, setActiveDeviceId] = useState<string>(
+    () =>
+      room.getActiveDevice('audioinput') ||
+      joinConfig.selectedAudioDeviceId ||
+      '',
+  );
   const [canPlaybackAudio, setCanPlaybackAudio] = useState<boolean>(
     () => room.canPlaybackAudio,
   );
@@ -343,6 +387,7 @@ function MeetingRoomStage({
   const [isTogglingMic, setIsTogglingMic] = useState<boolean>(false);
   const [isTogglingScreen, setIsTogglingScreen] = useState<boolean>(false);
   const [isLeaving, setIsLeaving] = useState<boolean>(false);
+  const [elapsedSeconds, setElapsedSeconds] = useState<number>(0);
 
   const micMenuRef = useRef<HTMLDivElement | null>(null);
   const leaveFallbackTimerRef = useRef<number | null>(null);
@@ -350,7 +395,29 @@ function MeetingRoomStage({
   const remoteScreenShareDuringStartRef = useRef<boolean>(false);
   const localScreenShareStartedAtRef = useRef<number | null>(null);
 
-  // Listen to AudioPlaybackStatusChanged for Safari / strict autoplay fallback
+  // Gracefully disconnect on tab close / refresh so the remote participant updates immediately
+  useEffect(() => {
+    const handlePageHide = () => {
+      void room.disconnect(true);
+    };
+    window.addEventListener('pagehide', handlePageHide);
+    window.addEventListener('beforeunload', handlePageHide);
+    return () => {
+      window.removeEventListener('pagehide', handlePageHide);
+      window.removeEventListener('beforeunload', handlePageHide);
+    };
+  }, [room]);
+
+  // Call duration timer once connected
+  useEffect(() => {
+    if (!hasConnectedOnce) return;
+    const interval = window.setInterval(() => {
+      setElapsedSeconds((prev) => prev + 1);
+    }, 1000);
+    return () => window.clearInterval(interval);
+  }, [hasConnectedOnce]);
+
+  // Listen to AudioPlaybackStatusChanged & ActiveDeviceChanged
   useEffect(() => {
     const syncPlayback = () => {
       setCanPlaybackAudio(room.canPlaybackAudio);
@@ -360,33 +427,33 @@ function MeetingRoomStage({
       setCanPlaybackAudio(playing);
     };
 
+    const handleActiveDeviceChanged = (
+      kind: MediaDeviceKind,
+      deviceId: string,
+    ) => {
+      if (kind === 'audioinput' && deviceId) {
+        setActiveDeviceId(deviceId);
+      }
+    };
+
     syncPlayback();
     room.on(RoomEvent.AudioPlaybackStatusChanged, handlePlaybackChanged);
     room.on(RoomEvent.Connected, syncPlayback);
+    room.on(RoomEvent.ActiveDeviceChanged, handleActiveDeviceChanged);
 
     return () => {
       room.off(RoomEvent.AudioPlaybackStatusChanged, handlePlaybackChanged);
       room.off(RoomEvent.Connected, syncPlayback);
+      room.off(RoomEvent.ActiveDeviceChanged, handleActiveDeviceChanged);
     };
   }, [room]);
 
-  // Apply pre-selected mic device once connected if user is not muted/listen-only
+  // Refresh device list when mic is enabled (browser exposes labels once permission is granted)
   useEffect(() => {
-    if (
-      connectionState === ConnectionState.Connected &&
-      joinConfig.selectedAudioDeviceId &&
-      !joinConfig.listenOnly
-    ) {
-      void room
-        .switchActiveDevice('audioinput', joinConfig.selectedAudioDeviceId)
-        .catch(() => undefined);
+    if (isMicrophoneEnabled) {
+      void refreshDevices();
     }
-  }, [
-    connectionState,
-    joinConfig.listenOnly,
-    joinConfig.selectedAudioDeviceId,
-    room,
-  ]);
+  }, [isMicrophoneEnabled, refreshDevices]);
 
   // Ensure local screen share cleans up cleanly when browser native "Stop sharing" is clicked
   useEffect(() => {
@@ -406,7 +473,7 @@ function MeetingRoomStage({
     };
   }, [isScreenShareEnabled, localParticipant]);
 
-  // Close mic device menu when clicking outside
+  // Close mic device menu when clicking outside or pressing Escape
   useEffect(() => {
     if (!isMicMenuOpen) return;
     const handleClickOutside = (event: MouseEvent) => {
@@ -417,8 +484,17 @@ function MeetingRoomStage({
         setIsMicMenuOpen(false);
       }
     };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setIsMicMenuOpen(false);
+      }
+    };
     document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
   }, [isMicMenuOpen]);
 
   // Clean up leave fallback timer on unmount
@@ -496,6 +572,29 @@ function MeetingRoomStage({
     }
   };
 
+  const handleToggleMicMenu = () => {
+    setIsMicMenuOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        void refreshDevices();
+      }
+      return next;
+    });
+  };
+
+  const handleRequestMicPermissionFromMenu = async () => {
+    if (!navigator.mediaDevices?.getUserMedia) return;
+    try {
+      const probeStream = await navigator.mediaDevices.getUserMedia({
+        audio: true,
+      });
+      probeStream.getTracks().forEach((track) => track.stop());
+      await refreshDevices();
+    } catch (err) {
+      toast.warning(getMicrophoneAccessErrorMessage(err, 'in-call'));
+    }
+  };
+
   const handleToggleMic = async () => {
     if (isTogglingMic) return;
     const nextEnabled = !isMicrophoneEnabled;
@@ -509,14 +608,16 @@ function MeetingRoomStage({
 
     setIsTogglingMic(true);
     try {
+      const targetDeviceId = activeDeviceId || joinConfig.selectedAudioDeviceId;
       await localParticipant.setMicrophoneEnabled(
         nextEnabled,
-        nextEnabled && (activeDeviceId || joinConfig.selectedAudioDeviceId)
-          ? {
-              deviceId: activeDeviceId || joinConfig.selectedAudioDeviceId,
-            }
+        nextEnabled && targetDeviceId
+          ? { deviceId: targetDeviceId }
           : undefined,
       );
+      if (nextEnabled) {
+        void refreshDevices();
+      }
     } catch (err) {
       const isPermissionError =
         err instanceof DOMException &&
@@ -538,8 +639,8 @@ function MeetingRoomStage({
   const handleSelectMicDevice = async (deviceId: string) => {
     setIsMicMenuOpen(false);
     try {
-      await setActiveMediaDevice(deviceId);
       await room.switchActiveDevice('audioinput', deviceId);
+      setActiveDeviceId(deviceId);
       toast.success('Microphone switched.');
     } catch {
       toast.error('Could not switch to the selected microphone.');
@@ -610,10 +711,11 @@ function MeetingRoomStage({
 
     leaveFallbackTimerRef.current = window.setTimeout(() => {
       onForceLeave();
-    }, 1000);
+    }, 600);
 
     try {
       await room.disconnect(true);
+      onForceLeave();
     } catch {
       onForceLeave();
     }
@@ -660,156 +762,192 @@ function MeetingRoomStage({
       )
     : null;
 
+  // Never flash "Disconnected" during initial handshake before first connection
   const isDisconnectedStatus =
-    connectionState === ConnectionState.Disconnected ||
+    (hasConnectedOnce && connectionState === ConnectionState.Disconnected) ||
     disconnectState.hasUnexpectedDisconnect ||
     Boolean(disconnectState.connectionError);
 
+  const isConnectingStatus =
+    !isDisconnectedStatus &&
+    (connectionState === ConnectionState.Connecting ||
+      (!hasConnectedOnce && connectionState === ConnectionState.Disconnected));
+
+  const participantCount = remoteParticipant ? 2 : 1;
+
   return (
-    <div className="min-h-screen bg-background flex flex-col">
+    <div className="h-screen w-screen overflow-hidden bg-background flex flex-col">
       <RoomAudioRenderer />
 
-      {/* Top In-Call Bar */}
-      <header className="border-b border-border bg-surface px-6 py-3">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4">
-          <div className="flex items-center gap-4">
-            <DaleelLogo size="sm" />
-            <div className="h-4 w-px bg-border hidden sm:block" />
-            <div className="hidden sm:block">
-              <p className="text-sm font-bold text-foreground leading-tight">
-                1-on-1 Meeting with {otherExpectedParticipant.name}
-              </p>
-            </div>
-          </div>
+      {/* Minimal Top Bar */}
+      <header className="shrink-0 flex items-center justify-between gap-4 px-4 sm:px-6 pt-3 pb-1">
+        <div className="flex items-center gap-3 min-w-0">
+          <DaleelLogo size="sm" />
+          <div className="h-4 w-px bg-border hidden sm:block" />
+          <p className="hidden sm:block truncate text-sm font-semibold text-foreground">
+            Meeting with {otherExpectedParticipant.name}
+          </p>
+        </div>
 
-          <div className="flex items-center gap-2.5">
-            {isDisconnectedStatus ? (
-              <Badge
-                variant="default"
-                size="sm"
-                className="border-error-border bg-error-surface text-error-foreground"
-              >
-                <AlertCircle className="h-3 w-3 text-error" />
-                <span>Disconnected</span>
-              </Badge>
-            ) : connectionState === ConnectionState.Connecting ? (
-              <Badge variant="default" size="sm">
-                <Loader2 className="h-3 w-3 animate-spin" />
-                <span>Connecting...</span>
-              </Badge>
-            ) : connectionState === ConnectionState.Connected ? (
-              <Badge variant="success" size="sm">
-                <UserCheck className="h-3 w-3" />
-                <span>Connected</span>
-              </Badge>
-            ) : (
-              <Badge variant="warning" size="sm">
-                <Loader2 className="h-3 w-3 animate-spin" />
-                <span>Reconnecting...</span>
-              </Badge>
-            )}
-          </div>
+        <div className="flex items-center gap-2.5 shrink-0">
+          {hasConnectedOnce && !isDisconnectedStatus && (
+            <span className="hidden sm:inline-flex items-center rounded-full border border-border bg-surface px-2.5 py-1 text-xs font-mono font-semibold text-foreground-secondary tabular-nums">
+              {formatCallDuration(elapsedSeconds)}
+            </span>
+          )}
+
+          {isDisconnectedStatus ? (
+            <Badge
+              variant="default"
+              size="sm"
+              className="border-error-border bg-error-surface text-error-foreground"
+            >
+              <AlertCircle className="h-3 w-3 text-error" />
+              <span>Disconnected</span>
+            </Badge>
+          ) : isConnectingStatus ? (
+            <Badge variant="default" size="sm">
+              <Loader2 className="h-3 w-3 animate-spin" />
+              <span>Connecting...</span>
+            </Badge>
+          ) : connectionState === ConnectionState.Connected ? (
+            <Badge variant="success" size="sm">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-600" />
+              <span>Live</span>
+            </Badge>
+          ) : (
+            <Badge variant="warning" size="sm">
+              <Loader2 className="h-3 w-3 animate-spin" />
+              <span>Reconnecting...</span>
+            </Badge>
+          )}
         </div>
       </header>
 
-      {/* Resilience Banners */}
-      <div className="mx-auto w-full max-w-7xl px-4 sm:px-6 pt-3 space-y-2">
-        {joinConfig.listenOnly && !isMicrophoneEnabled && (
-          <div
-            role="status"
-            className="flex items-center gap-2.5 rounded-xl border border-warning-border bg-warning-surface px-4 py-2.5 text-xs text-amber-900"
-          >
-            <MicOff className="h-4 w-4 shrink-0 text-amber-700" />
-            <span>
-              <strong>Listen-only mode:</strong> Microphone access is
-              unavailable, so your audio is muted. You can still hear the other
-              participant and share your screen.
-            </span>
-          </div>
-        )}
-
-        {!canPlaybackAudio && (
-          <div
-            role="alert"
-            className="flex flex-col gap-2 rounded-xl border border-amber-300 bg-warning-surface px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
-          >
-            <div className="flex items-center gap-2.5 text-xs font-semibold text-amber-900">
-              <Volume2 className="h-4 w-4 shrink-0 text-amber-700" />
-              <span>
-                Your browser blocked automatic audio playback. Click to hear
-                other participants.
-              </span>
-            </div>
-            <Button
-              variant="accent"
-              size="xs"
-              onClick={() => void handleEnableAudio()}
-              leftIcon={<Volume2 className="h-3.5 w-3.5" />}
-            >
-              Click to enable audio
-            </Button>
-          </div>
-        )}
-
-        {connectionState === ConnectionState.Reconnecting &&
-          !isDisconnectedStatus && (
+      {/* Compact Resilience Banners (only when active) */}
+      {(joinConfig.listenOnly && !isMicrophoneEnabled) ||
+      !canPlaybackAudio ||
+      (connectionState === ConnectionState.Reconnecting &&
+        !isDisconnectedStatus) ||
+      isDisconnectedStatus ? (
+        <div className="shrink-0 mx-auto w-full max-w-6xl px-4 sm:px-6 pt-2 space-y-2">
+          {joinConfig.listenOnly && !isMicrophoneEnabled && (
             <div
               role="status"
-              className="flex items-center gap-2.5 rounded-xl border border-warning-border bg-warning-surface px-4 py-2.5 text-xs font-semibold text-amber-900"
+              className="flex items-center gap-2.5 rounded-2xl border border-warning-border bg-warning-surface px-4 py-2 text-xs text-amber-900"
             >
-              <Loader2 className="h-4 w-4 animate-spin shrink-0 text-amber-700" />
+              <MicOff className="h-4 w-4 shrink-0 text-amber-700" />
               <span>
-                Network connection interrupted. Attempting to reconnect...
+                <strong>Listen-only mode:</strong> Your microphone is
+                unavailable, so you are muted. You can still hear the other
+                participant and share your screen.
               </span>
             </div>
           )}
 
-        {isDisconnectedStatus && (
-          <div
-            role="alert"
-            className="flex flex-col gap-2 rounded-xl border border-error-border bg-error-surface px-4 py-2.5 text-xs font-medium text-error-foreground sm:flex-row sm:items-center sm:justify-between"
-          >
-            <div className="flex items-center gap-2.5">
-              <AlertTriangle className="h-4 w-4 shrink-0 text-error" />
-              <span>
-                {disconnectState.connectionError ||
-                  'Disconnected from the meeting room.'}
-              </span>
+          {!canPlaybackAudio && (
+            <div
+              role="alert"
+              className="flex flex-col gap-2 rounded-2xl border border-amber-300 bg-warning-surface px-4 py-2.5 sm:flex-row sm:items-center sm:justify-between"
+            >
+              <div className="flex items-center gap-2.5 text-xs font-semibold text-amber-900">
+                <Volume2 className="h-4 w-4 shrink-0 text-amber-700" />
+                <span>
+                  Your browser blocked automatic audio playback. Click to hear
+                  other participants.
+                </span>
+              </div>
+              <Button
+                variant="accent"
+                size="xs"
+                onClick={() => void handleEnableAudio()}
+                leftIcon={<Volume2 className="h-3.5 w-3.5" />}
+                className="rounded-full"
+              >
+                Click to enable audio
+              </Button>
             </div>
-            <Button variant="outline" size="xs" onClick={onReturnToLobby}>
-              Return to Lobby
-            </Button>
-          </div>
-        )}
-      </div>
+          )}
 
-      {/* Main Meeting Stage */}
-      <main className="flex-1 flex flex-col mx-auto w-full max-w-7xl px-4 sm:px-6 py-4 min-h-0">
+          {connectionState === ConnectionState.Reconnecting &&
+            !isDisconnectedStatus && (
+              <div
+                role="status"
+                className="flex items-center gap-2.5 rounded-2xl border border-warning-border bg-warning-surface px-4 py-2 text-xs font-semibold text-amber-900"
+              >
+                <Loader2 className="h-4 w-4 animate-spin shrink-0 text-amber-700" />
+                <span>
+                  Network connection interrupted. Attempting to reconnect...
+                </span>
+              </div>
+            )}
+
+          {isDisconnectedStatus && (
+            <div
+              role="alert"
+              className="flex flex-col gap-2 rounded-2xl border border-error-border bg-error-surface px-4 py-2.5 text-xs font-medium text-error-foreground sm:flex-row sm:items-center sm:justify-between"
+            >
+              <div className="flex items-center gap-2.5">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-error" />
+                <span>
+                  {disconnectState.connectionError ||
+                    'Disconnected from the meeting room.'}
+                </span>
+              </div>
+              <Button
+                variant="outline"
+                size="xs"
+                onClick={onReturnToLobby}
+                className="rounded-full"
+              >
+                Return to Lobby
+              </Button>
+            </div>
+          )}
+        </div>
+      ) : null}
+
+      {/* Main Google Meet Stage */}
+      <main className="flex-1 min-h-0 w-full max-w-7xl mx-auto px-4 sm:px-6 py-3 flex">
         {activeScreenShareTrack ? (
-          /* Screen-Share Stage Layout */
-          <div className="flex-1 flex flex-col lg:flex-row gap-4 min-h-0">
-            <div className="flex-1 flex flex-col rounded-2xl border border-border bg-surface shadow-xs overflow-hidden min-h-[340px]">
-              <div className="flex items-center justify-between border-b border-border px-4 py-2.5 bg-surface">
-                <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
-                  <Monitor className="h-4 w-4 text-primary" />
+          /* Google Meet Presentation Layout */
+          <div className="flex-1 min-h-0 flex flex-col lg:flex-row gap-4 w-full">
+            <div className="relative flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden rounded-3xl border border-border bg-slate-100/90 shadow-xs">
+              {/* Floating Presenter Bar */}
+              <div className="absolute top-3.5 left-3.5 right-3.5 z-10 flex items-center justify-between gap-2 pointer-events-none">
+                <span className="pointer-events-auto inline-flex items-center gap-2 rounded-full border border-border bg-surface/95 px-3.5 py-1.5 text-xs font-semibold text-foreground shadow-sm backdrop-blur-md">
+                  <Monitor className="h-3.5 w-3.5 text-primary" />
                   <span>
                     {activeScreenShareTrack.participant.isLocal
-                      ? 'You are sharing your screen'
-                      : `${sharerProfile?.name || 'Participant'} is sharing their screen`}
+                      ? 'You are presenting'
+                      : `${sharerProfile?.name || 'Participant'} is presenting`}
                   </span>
-                </div>
+                </span>
+
+                {activeScreenShareTrack.participant.isLocal && (
+                  <Button
+                    variant="outline"
+                    size="xs"
+                    disabled={isTogglingScreen}
+                    onClick={() => void handleToggleScreenShare()}
+                    leftIcon={<MonitorOff className="h-3.5 w-3.5" />}
+                    className="pointer-events-auto rounded-full bg-surface/95 shadow-sm backdrop-blur-md"
+                  >
+                    Stop presenting
+                  </Button>
+                )}
               </div>
 
-              <div className="flex-1 flex items-center justify-center bg-slate-100 p-2 overflow-hidden">
+              <div className="flex-1 min-h-0 flex items-center justify-center p-2">
                 <VideoTrack
                   trackRef={activeScreenShareTrack}
-                  className="h-full w-full object-contain rounded-lg"
+                  className="h-full w-full object-contain rounded-2xl"
                 />
               </div>
             </div>
 
-            {/* Docked Participant Strip */}
-            <div className="grid grid-cols-2 lg:grid-cols-1 gap-3 lg:w-72 shrink-0 content-start">
+            {/* Docked Participant Sidebar / Strip */}
+            <div className="shrink-0 grid grid-cols-2 lg:flex lg:flex-col gap-3 lg:w-72">
               <ParticipantPair
                 localParticipant={localParticipant}
                 remoteParticipant={remoteParticipant}
@@ -820,133 +958,209 @@ function MeetingRoomStage({
             </div>
           </div>
         ) : (
-          /* Clean 1-on-1 Audio-Only Layout */
-          <div className="flex-1 flex items-center justify-center py-6">
-            <div className="w-full max-w-4xl grid grid-cols-1 md:grid-cols-2 gap-6">
-              <ParticipantPair
-                localParticipant={localParticipant}
-                remoteParticipant={remoteParticipant}
-                otherExpectedParticipant={otherExpectedParticipant}
-                meeting={joinConfig.meeting}
-              />
-            </div>
+          /* Google Meet 1-on-1 Full-Height Two-Tile Layout */
+          <div className="flex-1 min-h-0 w-full max-w-6xl mx-auto grid grid-cols-1 md:grid-cols-2 gap-4">
+            <ParticipantPair
+              localParticipant={localParticipant}
+              remoteParticipant={remoteParticipant}
+              otherExpectedParticipant={otherExpectedParticipant}
+              meeting={joinConfig.meeting}
+            />
           </div>
         )}
       </main>
 
-      {/* Bottom Equal Controls Bar */}
-      <footer className="border-t border-border bg-surface px-4 sm:px-6 py-4">
-        <div className="mx-auto flex max-w-4xl flex-wrap items-center justify-center gap-3">
-          {/* Mic Toggle + Device Switcher */}
-          <div className="relative flex items-center" ref={micMenuRef}>
-            <Button
-              variant={isMicrophoneEnabled ? 'secondary' : 'outline'}
-              size="md"
-              disabled={isTogglingMic}
-              onClick={() => void handleToggleMic()}
-              leftIcon={
-                isMicrophoneEnabled ? (
-                  <Mic className="h-4 w-4 text-primary" />
-                ) : (
-                  <MicOff className="h-4 w-4 text-error" />
-                )
-              }
-              className="rounded-r-none border-r-0"
-            >
-              {isMicrophoneEnabled ? 'Mute' : 'Unmute'}
-            </Button>
-
-            <button
-              type="button"
-              onClick={() => setIsMicMenuOpen((prev) => !prev)}
-              aria-label="Switch microphone device"
-              aria-expanded={isMicMenuOpen}
-              className={cn(
-                buttonClassName({
-                  variant: isMicrophoneEnabled ? 'secondary' : 'outline',
-                  size: 'md',
-                }),
-                'rounded-l-none px-2.5',
-              )}
-            >
-              <ChevronUp className="h-4 w-4" />
-            </button>
-
-            {isMicMenuOpen && (
-              <div
-                role="menu"
-                aria-label="Select microphone"
-                className="absolute bottom-full left-0 mb-2 w-72 rounded-xl border border-border bg-surface p-1.5 shadow-lg z-30"
-              >
-                <p className="px-2.5 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted">
-                  Select Microphone
-                </p>
-                {audioDevices.length === 0 ? (
-                  <p className="px-2.5 py-2 text-xs text-muted">
-                    No microphones detected
-                  </p>
-                ) : (
-                  <div className="max-h-52 overflow-y-auto space-y-0.5">
-                    {audioDevices.map((device, idx) => {
-                      const isSelected = device.deviceId === selectedMicId;
-                      return (
-                        <button
-                          key={device.deviceId}
-                          type="button"
-                          role="menuitemradio"
-                          aria-checked={isSelected}
-                          onClick={() =>
-                            void handleSelectMicDevice(device.deviceId)
-                          }
-                          className={cn(
-                            'flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-700 active:scale-[0.985] cursor-pointer',
-                            isSelected
-                              ? 'bg-teal-50 font-semibold text-teal-800'
-                              : 'text-foreground hover:bg-slate-100',
-                          )}
-                        >
-                          <span className="truncate">
-                            {device.label || `Microphone ${idx + 1}`}
-                          </span>
-                          {isSelected && (
-                            <Check className="h-3.5 w-3.5 shrink-0 text-primary" />
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            )}
+      {/* Google Meet Floating Bottom Control Bar */}
+      <footer className="shrink-0 px-4 sm:px-6 pb-4 pt-1">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4">
+          {/* Left Metadata (desktop) */}
+          <div className="hidden md:flex items-center gap-2 min-w-[160px] text-xs font-medium text-muted">
+            <span className="truncate">1-on-1 Mentorship</span>
           </div>
 
-          {/* Share / Stop Screen */}
-          <Button
-            variant={isScreenShareEnabled ? 'accent' : 'outline'}
-            size="md"
-            disabled={isTogglingScreen}
-            onClick={() => void handleToggleScreenShare()}
-            leftIcon={
-              isScreenShareEnabled ? (
-                <MonitorOff className="h-4 w-4" />
-              ) : (
-                <Monitor className="h-4 w-4 text-primary" />
-              )
-            }
-          >
-            {isScreenShareEnabled ? 'Stop Sharing' : 'Share Screen'}
-          </Button>
+          {/* Center Floating Control Dock */}
+          <div className="mx-auto flex items-center gap-2.5 rounded-full border border-border bg-surface/95 px-3 py-2 shadow-lg backdrop-blur-md">
+            {/* Split Mic Toggle + Device Picker */}
+            <div
+              className="relative flex items-center rounded-full border border-border bg-background p-0.5"
+              ref={micMenuRef}
+            >
+              <button
+                type="button"
+                disabled={isTogglingMic}
+                onClick={() => void handleToggleMic()}
+                aria-label={
+                  isMicrophoneEnabled ? 'Mute microphone' : 'Unmute microphone'
+                }
+                title={isMicrophoneEnabled ? 'Mute' : 'Unmute'}
+                className={cn(
+                  'flex h-11 w-11 items-center justify-center rounded-full transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-700 active:scale-[0.985] cursor-pointer disabled:opacity-50',
+                  isMicrophoneEnabled
+                    ? 'bg-surface text-foreground hover:bg-teal-50 hover:text-primary'
+                    : 'bg-red-600 text-white hover:bg-red-700 shadow-xs',
+                )}
+              >
+                {isMicrophoneEnabled ? (
+                  <Mic className="h-5 w-5" />
+                ) : (
+                  <MicOff className="h-5 w-5" />
+                )}
+              </button>
 
-          {/* Leave Meeting */}
-          <Button
-            variant="danger"
-            size="md"
-            loading={isLeaving}
-            onClick={() => void handleLeave()}
-            leftIcon={<PhoneOff className="h-4 w-4" />}
-          >
-            Leave
-          </Button>
+              <button
+                type="button"
+                onClick={handleToggleMicMenu}
+                aria-label="Switch microphone device"
+                aria-expanded={isMicMenuOpen}
+                title="Microphone settings"
+                className={cn(
+                  'flex h-11 w-8 items-center justify-center rounded-full text-foreground-secondary transition-all duration-150 hover:bg-surface hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-700 active:scale-[0.985] cursor-pointer',
+                  isMicMenuOpen && 'bg-surface text-primary',
+                )}
+              >
+                <ChevronUp
+                  className={cn(
+                    'h-4 w-4 transition-transform duration-150',
+                    isMicMenuOpen && 'rotate-180',
+                  )}
+                />
+              </button>
+
+              {isMicMenuOpen && (
+                <div
+                  role="menu"
+                  aria-label="Select microphone"
+                  className="absolute bottom-full left-0 sm:left-1/2 sm:-translate-x-1/2 mb-3 w-72 rounded-2xl border border-border bg-surface p-2 shadow-xl z-40"
+                >
+                  <div className="flex items-center justify-between px-2.5 py-1.5">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                      Microphone
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => void refreshDevices()}
+                      aria-label="Refresh microphone list"
+                      className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-muted hover:bg-slate-100 hover:text-foreground transition-colors cursor-pointer"
+                    >
+                      <RefreshCw
+                        className={cn(
+                          'h-3 w-3',
+                          isLoadingDevices && 'animate-spin',
+                        )}
+                      />
+                      <span>Refresh</span>
+                    </button>
+                  </div>
+
+                  {audioDevices.length === 0 ? (
+                    <div className="px-2.5 py-2 space-y-2">
+                      <p className="text-xs text-muted">
+                        {hasUnlabeledDevices
+                          ? 'Microphone permission is needed to list your input devices.'
+                          : 'No microphones detected.'}
+                      </p>
+                      {hasUnlabeledDevices && (
+                        <Button
+                          variant="outline"
+                          size="xs"
+                          onClick={() =>
+                            void handleRequestMicPermissionFromMenu()
+                          }
+                          leftIcon={<Mic className="h-3.5 w-3.5" />}
+                        >
+                          Allow microphone access
+                        </Button>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="max-h-56 overflow-y-auto space-y-0.5">
+                      {audioDevices.map((device) => {
+                        const isSelected = device.deviceId === selectedMicId;
+                        return (
+                          <button
+                            key={device.deviceId}
+                            type="button"
+                            role="menuitemradio"
+                            aria-checked={isSelected}
+                            onClick={() =>
+                              void handleSelectMicDevice(device.deviceId)
+                            }
+                            className={cn(
+                              'flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-700 active:scale-[0.985] cursor-pointer',
+                              isSelected
+                                ? 'bg-teal-50 font-semibold text-teal-800'
+                                : 'text-foreground hover:bg-slate-100',
+                            )}
+                          >
+                            <span className="truncate">{device.label}</span>
+                            {isSelected && (
+                              <Check className="h-3.5 w-3.5 shrink-0 text-primary" />
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Screen Share Toggle */}
+            <button
+              type="button"
+              disabled={isTogglingScreen}
+              onClick={() => void handleToggleScreenShare()}
+              aria-label={
+                isScreenShareEnabled ? 'Stop sharing screen' : 'Share screen'
+              }
+              title={
+                isScreenShareEnabled ? 'Stop sharing screen' : 'Share screen'
+              }
+              className={cn(
+                'flex h-11 items-center gap-2 rounded-full border px-4 text-xs font-semibold transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-700 active:scale-[0.985] cursor-pointer disabled:opacity-50',
+                isScreenShareEnabled
+                  ? 'border-primary bg-primary text-white hover:bg-primary-hover shadow-xs'
+                  : 'border-border bg-background text-foreground hover:bg-teal-50 hover:border-teal-200 hover:text-primary',
+              )}
+            >
+              {isScreenShareEnabled ? (
+                <>
+                  <MonitorOff className="h-4 w-4" />
+                  <span className="hidden sm:inline">Stop sharing</span>
+                </>
+              ) : (
+                <>
+                  <Monitor className="h-4 w-4" />
+                  <span className="hidden sm:inline">Present</span>
+                </>
+              )}
+            </button>
+
+            {/* Leave Call Pill */}
+            <button
+              type="button"
+              disabled={isLeaving}
+              onClick={() => void handleLeave()}
+              aria-label="Leave meeting"
+              title="Leave meeting"
+              className="flex h-11 items-center gap-2 rounded-full bg-red-600 px-5 text-xs font-semibold text-white shadow-sm transition-all duration-150 hover:bg-red-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-600 focus-visible:ring-offset-2 active:scale-[0.985] cursor-pointer disabled:opacity-70"
+            >
+              {isLeaving ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <PhoneOff className="h-4 w-4" />
+              )}
+              <span className="hidden sm:inline">Leave</span>
+            </button>
+          </div>
+
+          {/* Right Participant Count (desktop) */}
+          <div className="hidden md:flex items-center justify-end min-w-[160px]">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface px-3 py-1.5 text-xs font-semibold text-foreground-secondary">
+              <Users className="h-3.5 w-3.5 text-primary" />
+              <span>{participantCount} in call</span>
+            </span>
+          </div>
         </div>
       </footer>
     </div>
@@ -963,6 +1177,7 @@ export function InCallRoom({
   const isIntentionalLeaveRef = useRef<boolean>(false);
   const hasCompletedLeaveRef = useRef<boolean>(false);
 
+  const [hasConnectedOnce, setHasConnectedOnce] = useState<boolean>(false);
   const [disconnectState, setDisconnectState] = useState<DisconnectState>({
     hasUnexpectedDisconnect: false,
     reason: undefined,
@@ -979,10 +1194,24 @@ export function InCallRoom({
     isIntentionalLeaveRef.current = true;
   }, []);
 
+  const handleConnected = useCallback(() => {
+    setHasConnectedOnce(true);
+    setDisconnectState({
+      hasUnexpectedDisconnect: false,
+      reason: undefined,
+      connectionError: null,
+    });
+  }, []);
+
   const handleDisconnected = useCallback(
     (reason?: DisconnectReason) => {
       if (isIntentionalLeaveRef.current) {
         completeLeave();
+        return;
+      }
+      // React StrictMode double-mounts LiveKitRoom in dev, triggering a
+      // CLIENT_INITIATED disconnect on the discarded first Room instance.
+      if (reason === DisconnectReason.CLIENT_INITIATED) {
         return;
       }
       setDisconnectState((prev) => ({
@@ -995,6 +1224,9 @@ export function InCallRoom({
   );
 
   const handleError = useCallback((err: Error) => {
+    if (isIntentionalLeaveRef.current || isBenignDisconnectError(err)) {
+      return;
+    }
     setDisconnectState((prev) => ({
       ...prev,
       connectionError: err.message || 'An unexpected media error occurred.',
@@ -1011,12 +1243,28 @@ export function InCallRoom({
     [toast],
   );
 
-  const initialAudioOption =
-    joinConfig.listenOnly || joinConfig.initialMuted
-      ? false
-      : joinConfig.selectedAudioDeviceId
+  const initialAudioOption = useMemo(
+    () =>
+      joinConfig.listenOnly || joinConfig.initialMuted
+        ? false
+        : joinConfig.selectedAudioDeviceId
+          ? { deviceId: joinConfig.selectedAudioDeviceId }
+          : true,
+    [
+      joinConfig.initialMuted,
+      joinConfig.listenOnly,
+      joinConfig.selectedAudioDeviceId,
+    ],
+  );
+
+  const roomOptions = useMemo<RoomOptions>(
+    () => ({
+      audioCaptureDefaults: joinConfig.selectedAudioDeviceId
         ? { deviceId: joinConfig.selectedAudioDeviceId }
-        : true;
+        : undefined,
+    }),
+    [joinConfig.selectedAudioDeviceId],
+  );
 
   return (
     <LiveKitRoom
@@ -1025,11 +1273,8 @@ export function InCallRoom({
       connect={true}
       audio={initialAudioOption}
       video={false}
-      options={{
-        audioCaptureDefaults: joinConfig.selectedAudioDeviceId
-          ? { deviceId: joinConfig.selectedAudioDeviceId }
-          : undefined,
-      }}
+      options={roomOptions}
+      onConnected={handleConnected}
       onDisconnected={handleDisconnected}
       onError={handleError}
       onMediaDeviceFailure={handleMediaDeviceFailure}
@@ -1037,6 +1282,7 @@ export function InCallRoom({
       <MeetingRoomStage
         joinConfig={joinConfig}
         currentUserId={currentUserId}
+        hasConnectedOnce={hasConnectedOnce}
         disconnectState={disconnectState}
         onIntentionalLeave={handleIntentionalLeave}
         onForceLeave={completeLeave}

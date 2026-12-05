@@ -25,6 +25,7 @@ import {
   CardTitle,
 } from '@/components/card';
 import { MeetingStageShell } from '@/features/meetings/components/meeting-stage-shell';
+import { useAudioInputDevices } from '@/features/meetings/hooks/use-audio-input-devices';
 import { useJoinMeeting } from '@/features/meetings/hooks/use-meetings';
 import type {
   Meeting,
@@ -63,8 +64,12 @@ export function PreJoinLobby({
 }: PreJoinLobbyProps) {
   const toast = useToast();
   const joinMutation = useJoinMeeting();
+  const {
+    devices: audioDevices,
+    hasUnlabeledDevices,
+    refreshDevices,
+  } = useAudioInputDevices();
 
-  const [audioDevices, setAudioDevices] = useState<MediaDeviceInfo[]>([]);
   const [selectedDeviceId, setSelectedDeviceId] = useState<string>('');
   const [initialMuted, setInitialMuted] = useState<boolean>(false);
   const [listenOnly, setListenOnly] = useState<boolean>(false);
@@ -105,18 +110,6 @@ export function PreJoinLobby({
   const windowInfo = meeting ? getJoinWindowInfo(meeting, nowMs) : null;
   const canOpenAudioPreview = Boolean(meeting && windowInfo?.state === 'open');
 
-  const enumerateAudioInputs = useCallback(async (): Promise<
-    MediaDeviceInfo[]
-  > => {
-    if (!navigator.mediaDevices?.enumerateDevices) return [];
-    const devices = await navigator.mediaDevices.enumerateDevices();
-    const inputs = devices.filter(
-      (d) => d.kind === 'audioinput' && d.deviceId.length > 0,
-    );
-    setAudioDevices(inputs);
-    return inputs;
-  }, []);
-
   const startMicPreview = useCallback(
     async (requestedDeviceId?: string) => {
       const requestId = ++previewRequestIdRef.current;
@@ -126,6 +119,8 @@ export function PreJoinLobby({
       setListenOnly(false);
 
       if (!navigator.mediaDevices?.getUserMedia) {
+        await refreshDevices();
+        if (previewRequestIdRef.current !== requestId) return;
         setListenOnly(true);
         setInitialMuted(true);
         setMicError(
@@ -143,7 +138,10 @@ export function PreJoinLobby({
               ? { deviceId: { exact: requestedDeviceId } }
               : true,
           });
-        } catch {
+        } catch (specificErr) {
+          if (!requestedDeviceId) {
+            throw specificErr;
+          }
           // Fallback to default device if a previously selected device is unavailable
           stream = await navigator.mediaDevices.getUserMedia({ audio: true });
         }
@@ -155,7 +153,7 @@ export function PreJoinLobby({
 
         previewStreamRef.current = stream;
 
-        const inputs = await enumerateAudioInputs();
+        const inputs = await refreshDevices();
         if (previewRequestIdRef.current !== requestId) return;
 
         const trackDeviceId = stream
@@ -212,17 +210,26 @@ export function PreJoinLobby({
 
         setIsCheckingMic(false);
       } catch (err) {
+        // Always enumerate available inputs even when getUserMedia fails (e.g. busy default mic)
+        const inputs = await refreshDevices();
         if (previewRequestIdRef.current !== requestId) return;
+
+        if (!activeDeviceIdRef.current && inputs[0]?.deviceId) {
+          activeDeviceIdRef.current = inputs[0].deviceId;
+          setSelectedDeviceId(inputs[0].deviceId);
+        }
+
         setListenOnly(true);
         setInitialMuted(true);
+        setMicLevel(0);
         setMicError(getMicrophoneAccessErrorMessage(err, 'lobby'));
         setIsCheckingMic(false);
       }
     },
-    [enumerateAudioInputs, stopPreviewHardware],
+    [refreshDevices, stopPreviewHardware],
   );
 
-  // Request microphone permission once when lobby opens, and track plugged/unplugged devices
+  // Request microphone permission once when lobby opens
   useEffect(() => {
     if (!canOpenAudioPreview) {
       previewRequestIdRef.current += 1;
@@ -232,41 +239,23 @@ export function PreJoinLobby({
 
     void startMicPreview(activeDeviceIdRef.current || undefined);
 
-    const handleDeviceChange = () => {
-      void enumerateAudioInputs().then((inputs) => {
-        const currentId = activeDeviceIdRef.current;
-        if (
-          currentId &&
-          inputs.length > 0 &&
-          !inputs.some((d) => d.deviceId === currentId)
-        ) {
-          const fallbackId = inputs[0].deviceId;
-          activeDeviceIdRef.current = fallbackId;
-          setSelectedDeviceId(fallbackId);
-          void startMicPreview(fallbackId);
-        }
-      });
-    };
-
-    navigator.mediaDevices?.addEventListener(
-      'devicechange',
-      handleDeviceChange,
-    );
-
     return () => {
       previewRequestIdRef.current += 1;
-      navigator.mediaDevices?.removeEventListener(
-        'devicechange',
-        handleDeviceChange,
-      );
       stopPreviewHardware();
     };
-  }, [
-    canOpenAudioPreview,
-    enumerateAudioInputs,
-    startMicPreview,
-    stopPreviewHardware,
-  ]);
+  }, [canOpenAudioPreview, startMicPreview, stopPreviewHardware]);
+
+  // Recover automatically if active device was unplugged
+  useEffect(() => {
+    if (!canOpenAudioPreview || audioDevices.length === 0) return;
+    const currentId = activeDeviceIdRef.current;
+    if (currentId && !audioDevices.some((d) => d.deviceId === currentId)) {
+      const fallbackId = audioDevices[0].deviceId;
+      activeDeviceIdRef.current = fallbackId;
+      setSelectedDeviceId(fallbackId);
+      void startMicPreview(fallbackId);
+    }
+  }, [audioDevices, canOpenAudioPreview, startMicPreview]);
 
   const handleSelectDevice = (nextDeviceId: string) => {
     setSelectedDeviceId(nextDeviceId);
@@ -274,6 +263,10 @@ export function PreJoinLobby({
     if (canOpenAudioPreview) {
       void startMicPreview(nextDeviceId);
     }
+  };
+
+  const handleRetryMic = () => {
+    void startMicPreview(activeDeviceIdRef.current || undefined);
   };
 
   const handleJoinMeeting = async () => {
@@ -426,119 +419,160 @@ export function PreJoinLobby({
 
   const joinErrorMessage =
     joinMutation.error instanceof ApiError ? joinMutation.error.message : null;
+  const selfName = currentUser?.name || 'You';
+  const selfAvatar = currentUser?.avatarUrl ?? undefined;
+  const isMicActivePreview = !listenOnly && !initialMuted;
+  const isVoiceDetected = !listenOnly && micLevel > 8;
 
   return (
     <MeetingStageShell showBackLink>
-      <div className="w-full max-w-2xl space-y-5">
-        {/* Meeting Summary Card */}
-        <Card>
-          <CardHeader className="pb-3">
-            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex items-center gap-3.5">
-                <Avatar
-                  name={otherParticipant.name}
-                  src={otherParticipant.avatarUrl ?? undefined}
-                  size="lg"
-                />
-                <div>
-                  <div className="flex items-center gap-2">
-                    <Badge variant="primary" size="sm">
-                      1-on-1 Live Meeting
-                    </Badge>
-                    {meeting.status === 'ACTIVE' && (
-                      <Badge variant="success" size="sm">
-                        In Progress
-                      </Badge>
-                    )}
-                  </div>
-                  <CardTitle className="mt-1">
-                    Meeting with {otherParticipant.name}
-                  </CardTitle>
-                  <p className="text-xs text-muted mt-0.5 flex items-center gap-1.5">
-                    <Clock className="h-3.5 w-3.5 text-primary" />
-                    <span>
-                      {formatMeetingWindow(
-                        meeting.scheduledStartAt,
-                        meeting.scheduledEndAt,
-                      )}
-                    </span>
-                  </p>
-                </div>
-              </div>
+      <div className="w-full max-w-5xl grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+        {/* Left: Google Meet-style Audio Preview Stage */}
+        <div className="lg:col-span-7 space-y-4">
+          <div className="relative flex flex-col items-center justify-center overflow-hidden rounded-3xl border border-border bg-surface shadow-sm min-h-[340px] sm:min-h-[380px] p-8">
+            <div
+              className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_center,rgba(15,118,110,0.08)_0%,transparent_68%)]"
+              aria-hidden="true"
+            />
+
+            {/* Top-left self label */}
+            <div className="absolute top-4 left-4">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-background/90 px-3 py-1 text-xs font-semibold text-foreground shadow-2xs backdrop-blur-sm">
+                {selfName} (You)
+              </span>
             </div>
-          </CardHeader>
 
-          <CardContent className="space-y-5 pt-2">
-            {listenOnly && micError && (
+            {/* Top-right mic status pill */}
+            <div className="absolute top-4 right-4">
+              <span
+                className={cn(
+                  'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold',
+                  listenOnly
+                    ? 'border-amber-200 bg-amber-50 text-amber-800'
+                    : initialMuted
+                      ? 'border-red-200 bg-red-50 text-red-700'
+                      : 'border-teal-200 bg-teal-50 text-teal-800',
+                )}
+              >
+                {listenOnly ? (
+                  <>
+                    <MicOff className="h-3 w-3" />
+                    <span>Listen-only</span>
+                  </>
+                ) : initialMuted ? (
+                  <>
+                    <MicOff className="h-3 w-3" />
+                    <span>Muted</span>
+                  </>
+                ) : (
+                  <>
+                    <Mic className="h-3 w-3" />
+                    <span>Mic ready</span>
+                  </>
+                )}
+              </span>
+            </div>
+
+            {/* Center Avatar + Reactive Mic Ring */}
+            <div className="relative flex items-center justify-center">
               <div
-                role="alert"
-                className="flex items-start gap-3 rounded-xl border border-warning-border bg-warning-surface p-4 text-xs text-amber-900"
-              >
-                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
-                <div className="space-y-1">
-                  <p className="font-semibold">
-                    Microphone unavailable — Listen-only mode enabled
-                  </p>
-                  <p className="leading-relaxed text-amber-800">{micError}</p>
-                </div>
-              </div>
-            )}
+                className={cn(
+                  'absolute rounded-full transition-all duration-100',
+                  isVoiceDetected
+                    ? isMicActivePreview
+                      ? 'bg-teal-500/20'
+                      : 'bg-amber-400/20'
+                    : 'bg-transparent',
+                )}
+                style={{
+                  width: `${96 + Math.round(micLevel * 0.55)}px`,
+                  height: `${96 + Math.round(micLevel * 0.55)}px`,
+                }}
+                aria-hidden="true"
+              />
+              <Avatar
+                name={selfName}
+                src={selfAvatar}
+                size="xl"
+                className="relative h-24 w-24 text-2xl shadow-md ring-4 ring-surface"
+              />
+            </div>
 
-            {/* Microphone Device Selector */}
-            <div className="space-y-2">
-              <label
-                htmlFor="prejoin-mic-select"
-                className="text-xs font-semibold text-foreground-secondary flex items-center gap-1.5"
-              >
-                <Mic className="h-3.5 w-3.5 text-primary" />
-                <span>Microphone Input</span>
-              </label>
+            <p className="mt-5 text-xs font-medium text-muted">
+              {isCheckingMic
+                ? 'Checking your microphone...'
+                : listenOnly
+                  ? 'Joining in listen-only mode'
+                  : initialMuted
+                    ? 'Microphone is muted (speak to test input)'
+                    : 'Microphone is live — speak to test your level'}
+            </p>
 
+            {/* Bottom Floating Mic Toggle */}
+            <div className="absolute bottom-5 left-1/2 -translate-x-1/2 flex items-center gap-3">
+              <button
+                type="button"
+                disabled={listenOnly}
+                onClick={() => setInitialMuted((prev) => !prev)}
+                aria-label={
+                  initialMuted || listenOnly
+                    ? 'Unmute microphone before joining'
+                    : 'Mute microphone before joining'
+                }
+                className={cn(
+                  'flex h-12 w-12 items-center justify-center rounded-full border shadow-md transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-700 active:scale-[0.985] cursor-pointer disabled:cursor-not-allowed disabled:opacity-50',
+                  initialMuted || listenOnly
+                    ? 'border-red-600 bg-red-600 text-white hover:bg-red-700'
+                    : 'border-border bg-surface text-foreground hover:bg-slate-50',
+                )}
+              >
+                {initialMuted || listenOnly ? (
+                  <MicOff className="h-5 w-5" />
+                ) : (
+                  <Mic className="h-5 w-5 text-primary" />
+                )}
+              </button>
+            </div>
+          </div>
+
+          {/* Compact Mic Device & Level Bar */}
+          <div className="flex flex-col gap-3 rounded-2xl border border-border bg-surface p-3.5 shadow-2xs sm:flex-row sm:items-center">
+            <div className="flex-1 flex items-center gap-2.5 min-w-0">
+              <Mic className="h-4 w-4 shrink-0 text-primary" />
               <select
                 id="prejoin-mic-select"
+                aria-label="Microphone input device"
                 value={selectedDeviceId}
-                disabled={listenOnly || audioDevices.length === 0}
+                disabled={audioDevices.length === 0}
                 onChange={(e) => handleSelectDevice(e.target.value)}
                 className={cn(
-                  'w-full rounded-xl border border-border bg-surface px-3.5 py-2.5 text-sm text-foreground shadow-2xs transition-colors',
-                  'focus:outline-none focus:border-primary focus:ring-4 focus:ring-teal-600/10',
-                  'disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-muted',
+                  'w-full truncate rounded-xl border border-border bg-background px-3 py-2 text-xs font-medium text-foreground transition-colors',
+                  'focus:outline-none focus:border-primary focus:ring-2 focus:ring-teal-600/15',
+                  'disabled:cursor-not-allowed disabled:opacity-60',
                 )}
               >
                 {audioDevices.length === 0 ? (
                   <option value="">
                     {isCheckingMic
-                      ? 'Checking microphone devices...'
-                      : 'No microphone available'}
+                      ? 'Checking microphones...'
+                      : hasUnlabeledDevices
+                        ? 'Allow microphone access to list devices'
+                        : 'No microphone detected'}
                   </option>
                 ) : (
-                  audioDevices.map((device, index) => (
+                  audioDevices.map((device) => (
                     <option key={device.deviceId} value={device.deviceId}>
-                      {device.label || `Microphone ${index + 1}`}
+                      {device.label}
                     </option>
                   ))
                 )}
               </select>
             </div>
 
-            {/* Live Mic Level Preview */}
-            <div className="rounded-xl border border-border bg-background/70 p-4 space-y-2.5">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-semibold text-foreground-secondary flex items-center gap-1.5">
-                  <Volume2 className="h-3.5 w-3.5 text-primary" />
-                  <span>Microphone Input Level</span>
-                </span>
-                <span className="text-muted font-medium">
-                  {listenOnly
-                    ? 'Listen-only'
-                    : initialMuted
-                      ? 'Will join muted (testing mic)'
-                      : 'Ready to speak'}
-                </span>
-              </div>
-
+            <div className="flex items-center gap-2 sm:w-40 shrink-0">
+              <Volume2 className="h-3.5 w-3.5 shrink-0 text-muted" />
               <div
-                className="h-2.5 w-full overflow-hidden rounded-full bg-slate-200"
+                className="h-2 flex-1 overflow-hidden rounded-full bg-slate-200"
                 role="progressbar"
                 aria-valuenow={listenOnly ? 0 : micLevel}
                 aria-valuemin={0}
@@ -558,51 +592,114 @@ export function PreJoinLobby({
                 />
               </div>
             </div>
+          </div>
+        </div>
 
-            {joinErrorMessage && (
-              <div
-                role="alert"
-                className="flex items-start gap-2.5 rounded-xl border border-error-border bg-error-surface p-3.5 text-xs text-error-foreground"
-              >
-                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-error" />
-                <span>{joinErrorMessage}</span>
+        {/* Right: Google Meet-style Ready-to-Join Panel */}
+        <div className="lg:col-span-5 flex flex-col items-center lg:items-start text-center lg:text-left space-y-5">
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-center lg:justify-start gap-2">
+              <Badge variant="primary" size="sm">
+                1-on-1 Live Meeting
+              </Badge>
+              {meeting.status === 'ACTIVE' && (
+                <Badge variant="success" size="sm">
+                  In Progress
+                </Badge>
+              )}
+            </div>
+            <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-foreground">
+              Ready to join?
+            </h1>
+            <p className="text-sm text-muted">
+              Audio &amp; screen share session with{' '}
+              <span className="font-semibold text-foreground">
+                {otherParticipant.name}
+              </span>
+            </p>
+          </div>
+
+          <div className="w-full flex items-center gap-3 rounded-2xl border border-border bg-surface p-3.5 shadow-2xs text-left">
+            <Avatar
+              name={otherParticipant.name}
+              src={otherParticipant.avatarUrl ?? undefined}
+              size="md"
+            />
+            <div className="min-w-0">
+              <p className="truncate text-sm font-bold text-foreground">
+                {otherParticipant.name}
+              </p>
+              <p className="mt-0.5 flex items-center gap-1.5 text-xs text-muted">
+                <Clock className="h-3.5 w-3.5 shrink-0 text-primary" />
+                <span className="truncate">
+                  {formatMeetingWindow(
+                    meeting.scheduledStartAt,
+                    meeting.scheduledEndAt,
+                  )}
+                </span>
+              </p>
+            </div>
+          </div>
+
+          {listenOnly && micError && (
+            <div
+              role="alert"
+              className="w-full rounded-2xl border border-warning-border bg-warning-surface p-3.5 text-left text-xs text-amber-900 space-y-2.5"
+            >
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                <div className="space-y-1">
+                  <p className="font-semibold">
+                    Listen-only mode — Microphone unavailable
+                  </p>
+                  <p className="leading-relaxed text-amber-800">{micError}</p>
+                </div>
               </div>
-            )}
-
-            {/* Actions */}
-            <div className="flex flex-col gap-3 pt-2 sm:flex-row sm:items-center sm:justify-between">
               <Button
-                variant={initialMuted || listenOnly ? 'outline' : 'secondary'}
-                size="md"
-                disabled={listenOnly}
-                onClick={() => setInitialMuted((prev) => !prev)}
-                leftIcon={
-                  initialMuted || listenOnly ? (
-                    <MicOff className="h-4 w-4 text-error" />
-                  ) : (
-                    <Mic className="h-4 w-4 text-primary" />
-                  )
-                }
+                variant="outline"
+                size="xs"
+                onClick={handleRetryMic}
+                leftIcon={<RefreshCw className="h-3.5 w-3.5" />}
+                className="border-amber-300 bg-surface text-amber-900 hover:bg-amber-50"
               >
-                {listenOnly
-                  ? 'Listen-Only Mode'
-                  : initialMuted
-                    ? 'Mic Muted on Entry'
-                    : 'Mic Live on Entry'}
-              </Button>
-
-              <Button
-                variant="primary"
-                size="lg"
-                loading={joinMutation.isPending}
-                onClick={() => void handleJoinMeeting()}
-                leftIcon={<Video className="h-4 w-4" />}
-              >
-                Join Meeting
+                Retry microphone
               </Button>
             </div>
-          </CardContent>
-        </Card>
+          )}
+
+          {joinErrorMessage && (
+            <div
+              role="alert"
+              className="w-full flex items-start gap-2.5 rounded-2xl border border-error-border bg-error-surface p-3.5 text-left text-xs text-error-foreground"
+            >
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-error" />
+              <span>{joinErrorMessage}</span>
+            </div>
+          )}
+
+          <div className="w-full flex flex-wrap items-center justify-center lg:justify-start gap-3 pt-1">
+            <Button
+              variant="primary"
+              size="lg"
+              loading={joinMutation.isPending}
+              onClick={() => void handleJoinMeeting()}
+              leftIcon={<Video className="h-4 w-4" />}
+              className="rounded-full px-7"
+            >
+              Join now
+            </Button>
+            <Link
+              to={ROUTES.MEETINGS}
+              className={buttonClassName({
+                variant: 'outline',
+                size: 'lg',
+                className: 'rounded-full',
+              })}
+            >
+              Cancel
+            </Link>
+          </div>
+        </div>
       </div>
     </MeetingStageShell>
   );
