@@ -1,10 +1,10 @@
 import { cn } from '@/utils/cn';
-import type { HTMLAttributes } from 'react';
+import { type HTMLAttributes, useState } from 'react';
 
 export interface AvatarProps extends HTMLAttributes<HTMLDivElement> {
   name?: string;
   src?: string;
-  size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl';
+  size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl' | '2xl';
   status?: 'online' | 'busy' | 'offline';
 }
 
@@ -14,6 +14,7 @@ const sizeStyles = {
   md: 'h-10 w-10 text-sm',
   lg: 'h-12 w-12 text-base',
   xl: 'h-16 w-16 text-lg font-bold',
+  '2xl': 'h-24 w-24 text-2xl font-bold',
 };
 
 const statusSizeStyles = {
@@ -22,6 +23,7 @@ const statusSizeStyles = {
   md: 'h-2.5 w-2.5 ring-2',
   lg: 'h-3 w-3 ring-2',
   xl: 'h-3.5 w-3.5 ring-2',
+  '2xl': 'h-4 w-4 ring-2',
 };
 
 const statusColors = {
@@ -47,17 +49,23 @@ export function Avatar({
   className,
   ...props
 }: AvatarProps) {
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const initials = getInitials(name);
+  const showImage = Boolean(src && src !== failedSrc);
 
   return (
     <div
-      className={cn('relative inline-flex shrink-0 select-none', className)}
+      className={cn(
+        'relative inline-flex shrink-0 select-none rounded-full',
+        className,
+      )}
       {...props}
     >
-      {src ? (
+      {showImage && src ? (
         <img
           src={src}
           alt={name || 'Avatar'}
+          onError={() => setFailedSrc(src)}
           className={cn(
             'rounded-full object-cover border border-slate-200/80 shadow-xs',
             sizeStyles[size],
