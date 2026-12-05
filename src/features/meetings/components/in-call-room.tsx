@@ -221,10 +221,9 @@ function ParticipantTile({
         <Avatar
           name={profile.name}
           src={profile.avatarUrl ?? undefined}
-          size={compact ? 'lg' : 'xl'}
+          size={compact ? 'lg' : '2xl'}
           className={cn(
             'relative shadow-sm ring-4 ring-surface transition-transform duration-150',
-            !compact && 'h-24 w-24 text-2xl',
             isActiveSpeaker && 'scale-[1.03]',
           )}
         />
@@ -264,8 +263,8 @@ function WaitingParticipantTile({
       <Avatar
         name={otherParticipant.name}
         src={otherParticipant.avatarUrl ?? undefined}
-        size={compact ? 'lg' : 'xl'}
-        className={cn('opacity-65', !compact && 'h-24 w-24 text-2xl')}
+        size={compact ? 'lg' : '2xl'}
+        className="opacity-65"
       />
 
       <p className="mt-4 text-xs font-medium text-muted flex items-center gap-2">

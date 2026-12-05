@@ -493,8 +493,8 @@ export function PreJoinLobby({
               <Avatar
                 name={selfName}
                 src={selfAvatar}
-                size="xl"
-                className="relative h-24 w-24 text-2xl shadow-md ring-4 ring-surface"
+                size="2xl"
+                className="relative shadow-md ring-4 ring-surface"
               />
             </div>
 
