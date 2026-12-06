@@ -1,3 +1,4 @@
+import { UnreadBadge } from '@/features/chat/components/unread-badge';
 import { Avatar } from '@/components/avatar';
 import { cn } from '@/utils/cn';
 import { formatConversationTime } from '../utils/format-time';
@@ -50,6 +51,7 @@ export function ConversationItem({
           <span className="text-xs font-bold text-slate-900 truncate">
             {displayName}
           </span>
+          <UnreadBadge count={conversation.unreadCount} />
           {formattedTime && (
             <span className="text-[10px] text-slate-400 shrink-0 ml-1">
               {formattedTime}

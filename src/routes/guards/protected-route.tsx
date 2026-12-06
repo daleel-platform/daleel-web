@@ -4,6 +4,7 @@ import { Button } from '@/components/button';
 import { Card } from '@/components/card';
 import { useAuth } from '@/features/auth/hooks/use-auth';
 import { useCurrentUser } from '@/features/auth/hooks/use-current-user';
+import { MessagingProvider } from '@/features/chat/context/messaging-provider';
 import { ROUTES } from '@/routes/paths';
 
 export function ProtectedRoute() {
@@ -71,5 +72,9 @@ export function ProtectedRoute() {
     );
   }
 
-  return <Outlet />;
+  return user ? (
+    <MessagingProvider key={user.id} userId={user.id}>
+      <Outlet />
+    </MessagingProvider>
+  ) : null;
 }
