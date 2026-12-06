@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import {
   AlertCircle,
@@ -19,11 +19,13 @@ import {
 import { Avatar } from '@/components/avatar';
 import { Badge } from '@/components/badge';
 import { Button } from '@/components/button';
+import { buttonClassName } from '@/components/button-styles';
 import { Card } from '@/components/card';
 import { useCurrentUser } from '@/features/auth/hooks/use-current-user';
 import { useCreateConversation } from '@/features/chat/hooks/use-create-conversation';
 import { useMentor } from '@/features/mentors/hooks/use-mentors';
 import { getPlaceholderRating } from '@/features/mentors/utils/mentor-rating';
+import { BookSessionModal } from '@/features/sessions/components/book-session-modal';
 import { usePageTitle } from '@/hooks/use-page-title';
 import { useToast } from '@/hooks/use-toast';
 import { ROUTES } from '@/routes/paths';
@@ -34,6 +36,7 @@ export function MentorDetailsPage() {
   const toast = useToast();
   const { data: currentUser } = useCurrentUser();
   const createConversationMutation = useCreateConversation();
+  const [isBookingOpen, setIsBookingOpen] = useState(false);
   const {
     data: mentor,
     isLoading,
@@ -380,16 +383,29 @@ export function MentorDetailsPage() {
             </ul>
 
             <div className="space-y-2.5 pt-1">
-              <Link to={ROUTES.SESSIONS} className="block">
+              {isOwnProfile ? (
+                <Link
+                  to={ROUTES.PROFILE}
+                  className={buttonClassName({
+                    variant: 'outline',
+                    size: 'md',
+                    className: 'w-full',
+                  })}
+                >
+                  <Calendar className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  Manage your availability
+                </Link>
+              ) : (
                 <Button
                   variant="primary"
                   size="lg"
                   className="w-full"
                   leftIcon={<Calendar className="h-4 w-4" aria-hidden="true" />}
+                  onClick={() => setIsBookingOpen(true)}
                 >
                   Request Mentorship Session
                 </Button>
-              </Link>
+              )}
 
               {!isOwnProfile && (
                 <Button
@@ -410,6 +426,15 @@ export function MentorDetailsPage() {
           </Card>
         </div>
       </div>
+
+      {!isOwnProfile && (
+        <BookSessionModal
+          isOpen={isBookingOpen}
+          onClose={() => setIsBookingOpen(false)}
+          mentorId={mentor.id}
+          mentorName={mentor.user.name}
+        />
+      )}
     </div>
   );
 }

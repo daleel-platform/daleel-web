@@ -11,6 +11,7 @@ import { MentorDetailsCard } from '@/features/profile/components/mentor-details-
 import { MentorActivationBanner } from '@/features/profile/components/mentor-activation-banner';
 import { AddTopicModal } from '@/features/profile/components/add-topic-modal';
 import { AddSkillModal } from '@/features/profile/components/add-skill-modal';
+import { AvailabilityEditor } from '@/features/sessions/components/availability-editor';
 import { usePageTitle } from '@/hooks/use-page-title';
 
 export function ProfilePage() {
@@ -93,10 +94,13 @@ export function ProfilePage() {
 
       {/* Mentor Section: Either Inline Editable Mentor Details or Activation CTA */}
       {hasMentorProfile && profile.mentorProfile ? (
-        <MentorDetailsCard
-          mentorProfile={profile.mentorProfile}
-          onAddSkillClick={() => setIsSkillModalOpen(true)}
-        />
+        <>
+          <MentorDetailsCard
+            mentorProfile={profile.mentorProfile}
+            onAddSkillClick={() => setIsSkillModalOpen(true)}
+          />
+          <AvailabilityEditor />
+        </>
       ) : (
         <MentorActivationBanner />
       )}
