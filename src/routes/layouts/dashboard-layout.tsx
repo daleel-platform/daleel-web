@@ -7,6 +7,9 @@ import {
 } from 'lucide-react';
 import { Link, NavLink, Outlet, useNavigate } from 'react-router';
 
+import { useUnreadCount } from '@/features/chat/hooks/use-unread-count';
+import { NotificationBell } from '@/features/notifications/components/notification-bell';
+import { UnreadBadge } from '@/features/chat/components/unread-badge';
 import { Avatar } from '@/components/avatar';
 import { Button } from '@/components/button';
 import { buttonClassName } from '@/components/button-styles';
@@ -18,6 +21,7 @@ import { getMentorStatus } from '@/types/mentor';
 
 export function DashboardLayout() {
   const { logout } = useAuth();
+  const { data: unread } = useUnreadCount();
   const { data: user } = useCurrentUser();
   const navigate = useNavigate();
 
@@ -62,6 +66,9 @@ export function DashboardLayout() {
                   >
                     <Icon className="h-4 w-4" />
                     <span>{item.label}</span>
+                    {item.to === ROUTES.MESSAGES && (
+                      <UnreadBadge count={unread?.totalUnread ?? 0} />
+                    )}
                   </NavLink>
                 );
               })}
@@ -70,6 +77,7 @@ export function DashboardLayout() {
 
           {/* Right: Mentor CTA/Status, Profile & Actions */}
           <div className="flex items-center gap-3">
+            <NotificationBell />
             {mentorStatus === 'ACTIVE' && (
               <>
                 <Link to={ROUTES.PROFILE} className="hidden sm:inline-flex">
@@ -191,6 +199,9 @@ export function DashboardLayout() {
               >
                 <Icon className="h-3.5 w-3.5" />
                 <span>{item.label}</span>
+                {item.to === ROUTES.MESSAGES && (
+                  <UnreadBadge count={unread?.totalUnread ?? 0} />
+                )}
               </NavLink>
             );
           })}

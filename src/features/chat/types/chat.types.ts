@@ -34,6 +34,7 @@ export interface Message {
 }
 
 export interface Conversation {
+  unreadCount: number;
   id: string;
   participant1Id: string;
   participant2Id: string;
@@ -61,4 +62,9 @@ export interface MessageDeletedPayload {
   messageId: string;
   conversationId: string;
   isDeleted: boolean;
+}
+
+export interface ConversationRead {
+  conversationId: string;
+  readAt: string;
 }
