@@ -4,6 +4,7 @@ import {
   LogOut,
   MessageSquare,
   Sparkles,
+  Video,
 } from 'lucide-react';
 import { Link, NavLink, Outlet, useNavigate } from 'react-router';
 
@@ -34,6 +35,7 @@ export function DashboardLayout() {
     { label: 'Find Mentors', to: ROUTES.MENTORS, icon: Compass },
     { label: 'My Sessions', to: ROUTES.SESSIONS, icon: Calendar },
     { label: 'Messages', to: ROUTES.MESSAGES, icon: MessageSquare },
+    { label: 'Meetings', to: ROUTES.MEETINGS, icon: Video },
   ];
 
   const mentorStatus = getMentorStatus(user?.mentorProfile);

@@ -1,5 +1,11 @@
 import { useState, useCallback, type ReactNode } from 'react';
-import { AlertCircle, CheckCircle2, Info, X } from 'lucide-react';
+import {
+  AlertCircle,
+  AlertTriangle,
+  CheckCircle2,
+  Info,
+  X,
+} from 'lucide-react';
 import { cn } from '@/utils/cn';
 import { ToastContext, type ToastItem, type ToastType } from './toast-context';
 
@@ -34,9 +40,13 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     (message: string) => showToast(message, 'info'),
     [showToast],
   );
+  const warning = useCallback(
+    (message: string) => showToast(message, 'warning'),
+    [showToast],
+  );
 
   return (
-    <ToastContext.Provider value={{ showToast, success, error, info }}>
+    <ToastContext.Provider value={{ showToast, success, error, info, warning }}>
       {children}
       <div
         aria-live="polite"
@@ -51,6 +61,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               toast.type === 'success' && 'border-emerald-200 text-emerald-800',
               toast.type === 'error' && 'border-red-200 text-red-800',
               toast.type === 'info' && 'border-teal-200 text-teal-800',
+              toast.type === 'warning' && 'border-amber-200 text-amber-800',
             )}
           >
             {toast.type === 'success' && (
@@ -61,6 +72,9 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             )}
             {toast.type === 'info' && (
               <Info className="h-4 w-4 text-teal-600 shrink-0 mt-0.5" />
+            )}
+            {toast.type === 'warning' && (
+              <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
             )}
             <p className="flex-1 leading-relaxed text-slate-800">
               {toast.message}

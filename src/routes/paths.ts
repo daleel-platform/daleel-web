@@ -8,6 +8,8 @@ export const ROUTES = {
   MENTOR_DETAILS: (id: string) => `/mentors/${id}`,
   SESSIONS: '/sessions',
   MESSAGES: '/messages',
+  MEETINGS: '/meetings',
+  MEETING_ROOM: (id: string) => `/meetings/${id}`,
   PROFILE: '/profile',
   NOT_FOUND: '*',
   ONBOARDING: '/onboarding',
