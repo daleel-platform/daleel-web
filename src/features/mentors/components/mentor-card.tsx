@@ -1,9 +1,15 @@
-import { ArrowUpRight, Briefcase, Sparkles, Star } from 'lucide-react';
+import type { MouseEvent } from 'react';
+import { ArrowUpRight, Briefcase, Heart, Sparkles, Star } from 'lucide-react';
 import { Link } from 'react-router';
 import { Avatar } from '@/components/avatar';
 import { Badge } from '@/components/badge';
 import { Card } from '@/components/card';
+import { useToast } from '@/hooks/use-toast';
 import { ROUTES } from '@/routes/paths';
+import {
+  useFavoriteMentorIds,
+  useToggleFavoriteMentor,
+} from '../hooks/use-favorite-mentors';
 import type { MentorItem } from '../types/mentor.types';
 import { getPlaceholderRating } from '../utils/mentor-rating';
 
@@ -19,6 +25,26 @@ export interface MentorCardProps {
 }
 
 export function MentorCard({ mentor, recommendation }: MentorCardProps) {
+  const toast = useToast();
+  const { data: favoriteIds } = useFavoriteMentorIds();
+  const toggleFavoriteMutation = useToggleFavoriteMentor();
+
+  const isFavorited = favoriteIds?.has(mentor.id) ?? false;
+
+  const handleFavoriteClick = (e: MouseEvent<HTMLButtonElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+
+    toggleFavoriteMutation.mutate(
+      { mentorId: mentor.id, isCurrentlyFavorited: isFavorited },
+      {
+        onError: (err) => {
+          toast.error(err.message || 'Could not update favorite mentors.');
+        },
+      },
+    );
+  };
+
   const headlineParts = mentor.headline.split(/\s+at\s+/i);
   const role = headlineParts[0] || mentor.headline;
   const company = headlineParts[1] || null;
@@ -57,19 +83,45 @@ export function MentorCard({ mentor, recommendation }: MentorCardProps) {
             />
 
             <div className="flex flex-col items-end gap-1.5">
-              <span
-                className="inline-flex items-center gap-1 rounded-full border border-amber-200/80 bg-amber-50 px-2.5 py-0.5 text-xs font-bold text-amber-900"
-                aria-label={`Rated ${rating} out of 5 from ${reviewCount} reviews`}
-              >
-                <Star
-                  className="h-3.5 w-3.5 fill-amber-400 text-amber-500"
-                  aria-hidden="true"
-                />
-                <span>{rating}</span>
-                <span className="font-medium text-amber-700/80">
-                  ({reviewCount})
+              <div className="flex items-center gap-1.5">
+                <span
+                  className="inline-flex items-center gap-1 rounded-full border border-amber-200/80 bg-amber-50 px-2.5 py-0.5 text-xs font-bold text-amber-900"
+                  aria-label={`Rated ${rating} out of 5 from ${reviewCount} reviews`}
+                >
+                  <Star
+                    className="h-3.5 w-3.5 fill-amber-400 text-amber-500"
+                    aria-hidden="true"
+                  />
+                  <span>{rating}</span>
+                  <span className="font-medium text-amber-700/80">
+                    ({reviewCount})
+                  </span>
                 </span>
-              </span>
+
+                <button
+                  type="button"
+                  onClick={handleFavoriteClick}
+                  disabled={toggleFavoriteMutation.isPending}
+                  aria-label={
+                    isFavorited
+                      ? `Remove ${mentor.user.name} from favorite mentors`
+                      : `Add ${mentor.user.name} to favorite mentors`
+                  }
+                  aria-pressed={isFavorited}
+                  className={`inline-flex h-7 w-7 items-center justify-center rounded-full border transition-all duration-150 active:scale-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-700 cursor-pointer ${
+                    isFavorited
+                      ? 'border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100'
+                      : 'border-slate-200 bg-white text-slate-400 hover:border-rose-200 hover:bg-rose-50/60 hover:text-rose-500'
+                  }`}
+                >
+                  <Heart
+                    className={`h-3.5 w-3.5 transition-transform duration-150 ${
+                      isFavorited ? 'fill-rose-500 text-rose-500 scale-105' : ''
+                    }`}
+                    aria-hidden="true"
+                  />
+                </button>
+              </div>
 
               {matchPercentage !== null && (
                 <Badge variant="primary" size="sm">

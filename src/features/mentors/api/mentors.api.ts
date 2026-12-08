@@ -1,5 +1,7 @@
 import { apiClient } from '@/api/client';
 import type {
+  FavoriteMentorIdsResponse,
+  FavoriteMentorStatusResponse,
   MentorItem,
   MentorQueryParams,
   MentorRecommendationsResponse,
@@ -25,9 +27,7 @@ function expandSkillCaseVariants(skill: string): string[] {
   );
 }
 
-export async function getMentors(
-  params: MentorQueryParams = {},
-): Promise<PaginatedMentorsResponse> {
+function buildMentorQueryString(params: MentorQueryParams = {}): string {
   const searchParams = new URLSearchParams();
 
   if (params.page !== undefined) {
@@ -51,7 +51,13 @@ export async function getMentors(
     }
   }
 
-  const query = searchParams.toString();
+  return searchParams.toString();
+}
+
+export async function getMentors(
+  params: MentorQueryParams = {},
+): Promise<PaginatedMentorsResponse> {
+  const query = buildMentorQueryString(params);
   const endpoint = query ? `mentors?${query}` : 'mentors';
 
   return apiClient.get<PaginatedMentorsResponse>(endpoint);
@@ -66,5 +72,34 @@ export async function getRecommendedMentors(
 ): Promise<MentorRecommendationsResponse> {
   return apiClient.get<MentorRecommendationsResponse>(
     `mentors/recommendations?limit=${limit}`,
+  );
+}
+
+export async function getFavoriteMentors(
+  params: MentorQueryParams = {},
+): Promise<PaginatedMentorsResponse> {
+  const query = buildMentorQueryString(params);
+  const endpoint = query ? `mentors/favorites?${query}` : 'mentors/favorites';
+
+  return apiClient.get<PaginatedMentorsResponse>(endpoint);
+}
+
+export async function getFavoriteMentorIds(): Promise<FavoriteMentorIdsResponse> {
+  return apiClient.get<FavoriteMentorIdsResponse>('mentors/favorites/ids');
+}
+
+export async function addFavoriteMentor(
+  mentorId: string,
+): Promise<FavoriteMentorStatusResponse> {
+  return apiClient.post<FavoriteMentorStatusResponse>(
+    `mentors/${mentorId}/favorite`,
+  );
+}
+
+export async function removeFavoriteMentor(
+  mentorId: string,
+): Promise<FavoriteMentorStatusResponse> {
+  return apiClient.delete<FavoriteMentorStatusResponse>(
+    `mentors/${mentorId}/favorite`,
   );
 }
