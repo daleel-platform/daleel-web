@@ -8,9 +8,13 @@ export const mentorQueryKeys = {
     [...mentorQueryKeys.all, 'list', params ?? {}] as const,
   detail: (id: string) => [...mentorQueryKeys.all, 'detail', id] as const,
   recommendations: (limit?: number) =>
-    [...mentorQueryKeys.all, 'recommendations', limit] as const,
+    limit === undefined
+      ? ([...mentorQueryKeys.all, 'recommendations'] as const)
+      : ([...mentorQueryKeys.all, 'recommendations', limit] as const),
   reviews: (mentorId: string) =>
     [...mentorQueryKeys.all, 'reviews', mentorId] as const,
   reviewList: (mentorId: string, params?: ReviewQueryParams) =>
     [...mentorQueryKeys.reviews(mentorId), params ?? {}] as const,
+  ownReview: (mentorId: string, userId?: string) =>
+    [...mentorQueryKeys.reviews(mentorId), 'me', userId] as const,
 };

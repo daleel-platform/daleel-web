@@ -88,9 +88,15 @@ export function ReviewForm({
           {...register('comment')}
           disabled={isPending}
           rows={4}
+          maxLength={1000}
           placeholder="Share your experience with this mentor..."
           className="w-full resize-y rounded-xl border border-border bg-surface p-3 text-sm text-foreground placeholder:text-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-700 disabled:opacity-50"
         />
+        {errors.comment && (
+          <p role="alert" className="mt-1 text-xs text-error">
+            {errors.comment.message}
+          </p>
+        )}
       </div>
 
       {error && (

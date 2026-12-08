@@ -39,3 +39,7 @@ export async function updateReview(
 export async function deleteReview(reviewId: string): Promise<void> {
   await apiClient.delete<void>(`reviews/${reviewId}`);
 }
+
+export async function getOwnReview(mentorId: string): Promise<Review | null> {
+  return apiClient.get<Review | null>(`mentors/${mentorId}/reviews/me`);
+}

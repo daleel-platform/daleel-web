@@ -10,6 +10,7 @@ import {
   createReview,
   deleteReview,
   getMentorReviews,
+  getOwnReview,
   updateReview,
 } from '@/features/mentors/api/reviews.api';
 
@@ -42,6 +43,9 @@ async function invalidateReviewQueries(
     queryClient.invalidateQueries({
       queryKey: mentorQueryKeys.lists(),
     }),
+    queryClient.invalidateQueries({
+      queryKey: mentorQueryKeys.recommendations(),
+    }),
   ]);
 }
 
@@ -53,6 +57,17 @@ export function useMentorReviews(
     queryKey: mentorQueryKeys.reviewList(mentorId, params),
     queryFn: () => getMentorReviews(mentorId, params),
     enabled: Boolean(mentorId),
+  });
+}
+
+export function useOwnReview(
+  mentorId: string,
+  userId?: string,
+): UseQueryResult<Review | null, Error> {
+  return useQuery<Review | null, Error>({
+    queryKey: mentorQueryKeys.ownReview(mentorId, userId),
+    queryFn: () => getOwnReview(mentorId),
+    enabled: Boolean(mentorId && userId),
   });
 }
 

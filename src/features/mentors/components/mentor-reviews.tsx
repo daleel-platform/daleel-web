@@ -8,6 +8,7 @@ import { ReviewForm } from '@/features/mentors/components/review-form';
 import {
   useCreateReview,
   useMentorReviews,
+  useOwnReview,
 } from '@/features/mentors/hooks/use-reviews';
 import type { ReviewFormValues } from '@/features/mentors/schemas/review.schemas';
 
@@ -37,16 +38,17 @@ export function MentorReviews({
   );
 
   const createMutation = useCreateReview(mentorId);
-
+  const ownReviewQuery = useOwnReview(mentorId, currentUserId);
   const reviews = data?.items ?? [];
   const meta = data?.meta;
 
-  const hasOwnReview = reviews.some(
-    (review) => review.reviewer.id === currentUserId,
-  );
+  const hasOwnReview = ownReviewQuery.data != null;
 
   const canWriteReview =
-    Boolean(currentUserId) && !isOwnProfile && !hasOwnReview;
+    Boolean(currentUserId) &&
+    !isOwnProfile &&
+    ownReviewQuery.isSuccess &&
+    !hasOwnReview;
 
   const alreadyReviewed =
     createMutation.error instanceof ApiError &&
@@ -100,6 +102,27 @@ export function MentorReviews({
         </div>
       ) : (
         <>
+          {currentUserId && !isOwnProfile && ownReviewQuery.isPending && (
+            <p role="status" className="text-sm text-muted">
+              Checking review eligibility...
+            </p>
+          )}
+
+          {currentUserId && !isOwnProfile && ownReviewQuery.isError && (
+            <div className="space-y-2">
+              <p role="alert" className="text-sm text-error">
+                Unable to check your review status.
+              </p>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => ownReviewQuery.refetch()}
+              >
+                Retry
+              </Button>
+            </div>
+          )}
           {canWriteReview && (
             <div className="space-y-4 rounded-xl border border-border bg-background p-4">
               <h3 className="text-sm font-bold text-foreground">
