@@ -1,12 +1,13 @@
 import { useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router';
 import { cn } from '@/utils/cn';
 import { useDebounce } from '@/hooks/use-debounce';
 import { usePageTitle } from '@/hooks/use-page-title';
 import { useCurrentUser } from '@/features/auth/hooks/use-current-user';
 import { useMentors } from '@/features/mentors/hooks/use-mentors';
+import { useConversationSelection } from '@/features/chat/hooks/use-conversation-selection';
 import { useConversations } from '@/features/chat/hooks/use-conversations';
 import { useMessages } from '@/features/chat/hooks/use-messages';
+import { useConversationRead } from '@/features/chat/hooks/use-conversation-read';
 import { useChatSocket } from '@/features/chat/hooks/use-chat-socket';
 import { getOtherParticipant } from '@/features/chat/utils/get-other-participant';
 import { ConversationList } from '@/features/chat/components/conversation-list';
@@ -18,8 +19,6 @@ import { NewConversationModal } from '@/features/chat/components/new-conversatio
 
 export function MessagesPage() {
   usePageTitle('Messages');
-  const [searchParams, setSearchParams] = useSearchParams();
-  const queryConversationId = searchParams.get('conversationId');
 
   const { data: currentUser, isLoading: isUserLoading } = useCurrentUser();
   const {
@@ -45,22 +44,11 @@ export function MessagesPage() {
     },
   );
 
-  // Derive active ID: URL query param > default first conversation on desktop
-  const selectedConversationId =
-    queryConversationId ??
-    (typeof window !== 'undefined' &&
-    window.innerWidth >= 768 &&
-    conversations[0]?.id
-      ? conversations[0].id
-      : null);
-
-  const handleSelectConversation = (id: string) => {
-    setSearchParams({ conversationId: id });
-  };
-
-  const handleBackToList = () => {
-    setSearchParams({});
-  };
+  const {
+    selectedConversationId,
+    selectConversation: handleSelectConversation,
+    backToList: handleBackToList,
+  } = useConversationSelection(conversations);
 
   const selectedConversation = conversations.find(
     (c) => c.id === selectedConversationId,
@@ -87,9 +75,18 @@ export function MessagesPage() {
     return [...messagesData.pages].reverse().flatMap((page) => page.items);
   }, [messagesData]);
 
-  const { sendMessage, isConnected } = useChatSocket({
+  const { sendMessage, isConnected, visibleIncomingMessageId } = useChatSocket({
     conversationId: selectedConversationId,
   });
+
+  useConversationRead(
+    selectedConversationId,
+    !isMessagesLoading && !isMessagesError ? messages : [],
+    currentUser?.id,
+    selectedConversation?.unreadCount ?? 0,
+    visibleIncomingMessageId,
+    isConnected,
+  );
 
   const handleSendMessage = async (content: string) => {
     if (!selectedConversationId) return;
