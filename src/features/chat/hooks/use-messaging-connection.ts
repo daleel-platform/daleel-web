@@ -8,14 +8,14 @@ import {
 } from '@/api/client';
 import { AUTH_TOKEN_STORAGE_KEY } from '@/config/constants';
 import { env } from '@/config/env';
-import { chatQueryKeys } from './query-keys';
+import { chatQueryKeys } from '@/features/chat/hooks/query-keys';
 import type {
   Conversation,
   Message,
   MessageDeletedPayload,
   PaginatedMessages,
   SendMessagePayload,
-} from '../types/chat.types';
+} from '@/features/chat/types/chat.types';
 
 const SEND_MESSAGE_TIMEOUT_MS = 10_000;
 
@@ -27,6 +27,7 @@ interface UseMessagingConnectionOptions {
 export interface MessagingConnection {
   sendMessage: (conversationId: string, content: string) => Promise<Message>;
   isConnected: boolean;
+  visibleIncomingMessageId?: string;
   setActiveConversation: (id: string | null) => void;
 }
 
@@ -58,10 +59,14 @@ export function useMessagingConnection({
   const queryClient = useQueryClient();
   const socketRef = useRef<Socket | null>(null);
   const [isConnected, setIsConnected] = useState(false);
+  const [visibleIncomingMessageId, setVisibleIncomingMessageId] =
+    useState<string>();
   const activeConversationIdRef = useRef<string | null>(null);
   const hasConnectedOnceRef = useRef(false);
 
   const setActiveConversation = useCallback((id: string | null) => {
+    if (activeConversationIdRef.current !== id)
+      setVisibleIncomingMessageId(undefined);
     activeConversationIdRef.current = id;
   }, []);
 
@@ -194,7 +199,10 @@ export function useMessagingConnection({
         hasLoadedPages &&
         activeConversationIdRef.current === newMessage.conversationId &&
         document.visibilityState === 'visible';
-      if (!viewingMessage) {
+      const incoming = newMessage.senderId !== userId;
+      if (incoming && viewingMessage)
+        setVisibleIncomingMessageId(newMessage.id);
+      if (incoming && !viewingMessage) {
         void queryClient.invalidateQueries({
           queryKey: chatQueryKeys.unreadCount(),
         });
@@ -433,6 +441,7 @@ export function useMessagingConnection({
   return {
     sendMessage,
     isConnected,
+    visibleIncomingMessageId,
     setActiveConversation,
   };
 }

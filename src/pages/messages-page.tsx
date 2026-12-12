@@ -75,13 +75,16 @@ export function MessagesPage() {
     return [...messagesData.pages].reverse().flatMap((page) => page.items);
   }, [messagesData]);
 
-  const { sendMessage, isConnected } = useChatSocket({
+  const { sendMessage, isConnected, visibleIncomingMessageId } = useChatSocket({
     conversationId: selectedConversationId,
   });
 
   useConversationRead(
     selectedConversationId,
-    !isMessagesLoading && !isMessagesError ? messages.at(-1)?.id : undefined,
+    !isMessagesLoading && !isMessagesError ? messages : [],
+    currentUser?.id,
+    selectedConversation?.unreadCount ?? 0,
+    visibleIncomingMessageId,
     isConnected,
   );
 

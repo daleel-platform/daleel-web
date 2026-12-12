@@ -207,6 +207,8 @@ describe('Notification query and socket synchronization', () => {
     await waitFor(() =>
       expect(result.current.list.data?.pages[0].items[0].readAt).toBe('now'),
     );
+    expect(getNotifications).toHaveBeenCalledTimes(2);
+    expect(getNotificationUnreadCount).toHaveBeenCalledTimes(2);
     detach();
   });
 });

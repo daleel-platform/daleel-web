@@ -19,13 +19,10 @@ import { notificationKeys } from '@/features/notifications/hooks/query-keys';
 import type { NotificationPage } from '@/features/notifications/types/notification.types';
 
 export async function refreshNotifications(client: QueryClient): Promise<void> {
-  // An initial pending fetch may have taken its snapshot before the event.
-  // Wait for it, then guarantee an authoritative fetch after the event.
-  await client.invalidateQueries(
-    { queryKey: notificationKeys.all },
-    { cancelRefetch: false },
-  );
-  await client.invalidateQueries({ queryKey: notificationKeys.all });
+  const filters = { queryKey: notificationKeys.all };
+  // Discard a pre-event snapshot even when the first page is still loading.
+  if (client.isFetching(filters)) await client.cancelQueries(filters);
+  await client.invalidateQueries(filters);
 }
 
 export function useNotifications(

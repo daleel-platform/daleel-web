@@ -1,6 +1,6 @@
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
-import { UnreadBadge } from './unread-badge';
+import { UnreadBadge } from '@/features/chat/components/unread-badge';
 afterEach(cleanup);
 describe('Unread badge', () => {
   it('hides zero counts and exposes the actual count when its display is capped', () => {

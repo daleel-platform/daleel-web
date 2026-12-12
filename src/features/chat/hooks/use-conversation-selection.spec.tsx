@@ -2,7 +2,7 @@ import { cleanup, renderHook, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
-import { useConversationSelection } from './use-conversation-selection';
+import { useConversationSelection } from '@/features/chat/hooks/use-conversation-selection';
 import type { Conversation } from '@/features/chat/types/chat.types';
 const wrapper = ({ children }: { children: ReactNode }) => (
   <MemoryRouter>{children}</MemoryRouter>

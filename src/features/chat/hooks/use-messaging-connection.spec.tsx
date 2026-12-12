@@ -6,8 +6,8 @@ import {
 } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useMessagingConnection } from './use-messaging-connection';
-import { chatQueryKeys } from './query-keys';
+import { useMessagingConnection } from '@/features/chat/hooks/use-messaging-connection';
+import { chatQueryKeys } from '@/features/chat/hooks/query-keys';
 import type {
   Message,
   PaginatedMessages,
@@ -90,6 +90,23 @@ describe('App-wide messaging connection', () => {
     });
     expect(mock.socket.emit).not.toHaveBeenCalled();
   });
+  it('updates a known conversation preview for my own message without refetching unread data', () => {
+    const { client, invalidate } = setup();
+    client.setQueryData(chatQueryKeys.conversations(), [
+      { id: 'chat', unreadCount: 0 },
+    ]);
+    const own = { ...message, senderId: 'me' };
+    receive('messageCreated', own);
+    expect(client.getQueryData(chatQueryKeys.conversations())).toEqual([
+      expect.objectContaining({ lastMessage: own, unreadCount: 0 }),
+    ]);
+    for (const queryKey of [
+      chatQueryKeys.unreadCount(),
+      chatQueryKeys.conversations(),
+    ]) {
+      expect(invalidate).not.toHaveBeenCalledWith({ queryKey });
+    }
+  });
   it('does not request an unread increment for a message already visible in the active chat', () => {
     const { client, result, invalidate } = setup();
     Object.defineProperty(document, 'visibilityState', {
@@ -102,6 +119,7 @@ describe('App-wide messaging connection', () => {
     });
     act(() => result.current.setActiveConversation('chat'));
     receive('messageCreated', message);
+    expect(result.current.visibleIncomingMessageId).toBe(message.id);
     expect(invalidate).not.toHaveBeenCalledWith({
       queryKey: chatQueryKeys.unreadCount(),
     });

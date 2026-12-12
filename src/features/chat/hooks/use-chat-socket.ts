@@ -9,6 +9,7 @@ export function useChatSocket({
 }): {
   sendMessage: (content: string) => Promise<Message>;
   isConnected: boolean;
+  visibleIncomingMessageId?: string;
 } {
   const connection = useContext(MessagingContext);
   if (!connection) throw new Error('MessagingProvider is required');
@@ -25,5 +26,9 @@ export function useChatSocket({
     },
     [conversationId, send],
   );
-  return { sendMessage, isConnected };
+  return {
+    sendMessage,
+    isConnected,
+    visibleIncomingMessageId: connection.visibleIncomingMessageId,
+  };
 }

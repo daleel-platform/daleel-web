@@ -3,12 +3,27 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { markConversationRead } from '@/features/chat/api/chat.api';
 import { chatQueryKeys } from '@/features/chat/hooks/query-keys';
 
+import type { Message } from '@/features/chat/types/chat.types';
+
 // Bound each request to a displayed message, not the time the server handles it.
 export function useConversationRead(
   conversationId: string | null,
-  lastMessageId: string | undefined,
+  messages: Pick<Message, 'id' | 'senderId' | 'isDeleted'>[],
+  userId: string | undefined,
+  unreadCount: number,
+  visibleIncomingMessageId: string | undefined,
   isConnected: boolean,
 ): void {
+  const latestIncoming = messages.findLast(
+    (message) => message.senderId !== userId && !message.isDeleted,
+  );
+  const lastMessageId =
+    unreadCount > 0
+      ? (latestIncoming?.id ?? messages.at(-1)?.id)
+      : messages.find(
+          (message) =>
+            message.id === visibleIncomingMessageId && !message.isDeleted,
+        )?.id;
   const queryClient = useQueryClient();
   const { mutateAsync: markRead } = useMutation({
     mutationFn: ({ id, messageId }: { id: string; messageId: string }) =>

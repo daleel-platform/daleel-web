@@ -1,6 +1,10 @@
 import { Badge } from '@/components/badge';
 
-export function UnreadBadge({ count }: { count: number }) {
+interface UnreadBadgeProps {
+  count: number;
+}
+
+export function UnreadBadge({ count }: UnreadBadgeProps) {
   if (count <= 0) return null;
   return (
     <span aria-label={`${count} unread messages`}>
