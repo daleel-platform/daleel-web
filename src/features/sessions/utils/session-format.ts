@@ -17,6 +17,9 @@ export const DAY_NAMES = [
 /** Hours before the start when cancelling, confirming and declining close. */
 export const SESSION_CUTOFF_HOURS = 2;
 
+/** How far ahead a session can be booked; matches the backend's limit. */
+export const BOOKING_HORIZON_DAYS = 60;
+
 export function getLocalTimeZone(): string {
   return Intl.DateTimeFormat().resolvedOptions().timeZone;
 }

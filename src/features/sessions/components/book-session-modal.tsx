@@ -26,6 +26,7 @@ import {
 } from '../schemas/sessions.schemas';
 import type { SessionDuration, Slot } from '../types/session.types';
 import {
+  BOOKING_HORIZON_DAYS,
   SESSION_CUTOFF_HOURS,
   formatDay,
   formatFullDay,
@@ -36,8 +37,8 @@ import {
 } from '../utils/session-format';
 
 const DAYS_PER_PAGE = 14;
-/** Four pages of two weeks stays inside the 60-day booking horizon. */
-const MAX_PAGES = 4;
+/** Pages of two weeks that together reach the booking horizon. */
+const MAX_PAGES = Math.ceil(BOOKING_HORIZON_DAYS / DAYS_PER_PAGE);
 const DURATIONS: SessionDuration[] = [30, 60];
 
 type Step = 'pick' | 'details' | 'sent';
@@ -67,11 +68,18 @@ export function BookSessionModal({
   const from = new Date(
     openedAt + page * DAYS_PER_PAGE * 24 * 60 * 60 * 1000,
   ).toISOString();
+  // The last page is shorter, so it stops at the booking horizon.
+  const pageDays = Math.min(
+    DAYS_PER_PAGE,
+    BOOKING_HORIZON_DAYS - page * DAYS_PER_PAGE,
+  );
+  const firstWeek = page * 2 + 1;
+  const lastWeek = Math.ceil((page * DAYS_PER_PAGE + pageDays) / 7);
   const slotsQuery = useMentorSlots(
     mentorId,
     duration,
     from,
-    DAYS_PER_PAGE,
+    pageDays,
     isOpen && step === 'pick',
   );
   const requestMutation = useRequestSession();
@@ -195,7 +203,9 @@ export function BookSessionModal({
             <p className="text-xs font-bold uppercase tracking-wider text-slate-700">
               {page === 0
                 ? 'Next two weeks'
-                : `Weeks ${page * 2 + 1}–${page * 2 + 2}`}
+                : firstWeek === lastWeek
+                  ? `Week ${firstWeek}`
+                  : `Weeks ${firstWeek}–${lastWeek}`}
             </p>
             <div className="flex gap-1">
               <Button
@@ -237,7 +247,7 @@ export function BookSessionModal({
           ) : !activeDay ? (
             <div className="rounded-xl border border-slate-200 bg-slate-50 p-6 text-center">
               <p className="text-sm font-semibold text-slate-800">
-                No open times in these two weeks
+                No open times on these dates
               </p>
               <p className="mt-1 text-xs text-slate-500">
                 Try later dates, the other session length, or send {firstName} a

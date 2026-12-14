@@ -11,7 +11,8 @@ export const sessionDetailsSchema = z.object({
 
 export type SessionDetailsFormData = z.infer<typeof sessionDetailsSchema>;
 
-const TIME_PATTERN = /^(([01]\d|2[0-3]):[0-5]\d|24:00)$/;
+/** HH:mm on the hour or half hour, the same rule the backend enforces. */
+const TIME_PATTERN = /^(([01]\d|2[0-3]):(00|30)|24:00)$/;
 
 function toMinutes(time: string): number {
   const [hours, minutes] = time.split(':').map(Number);
